@@ -30,10 +30,18 @@ void SpaceRenderer::renderBeltStandard(double sim_t,
                                         const glm::mat4& view,
                                         const glm::mat4& proj,
                                         glm::vec3 cam,
-                                        glm::vec3 sun_scene)
+                                        glm::vec3 sun_scene,
+                                        const std::vector<OccluderSphere>& occluders)
 {
-    const float half_fov_tan  = std::tan(glm::radians(m_standard_cam.fov * 0.5f));
-    const float screen_half_h = (float)m_h * 0.5f;
+    auto aboveHalfPixel = [&](glm::vec3 center, float r_au) -> bool {
+        glm::vec4 cc = proj * view * glm::vec4(center, 1.f);
+        if (cc.w <= 0.f) return false;
+        glm::vec4 ec = proj * view * glm::vec4(center + glm::vec3(r_au, 0.f, 0.f), 1.f);
+        if (ec.w <= 0.f) return false;
+        float dx = (ec.x/ec.w - cc.x/cc.w) * 0.5f * (float)m_w;
+        float dy = (ec.y/ec.w - cc.y/cc.w) * 0.5f * (float)m_h;
+        return (dx*dx + dy*dy) >= 0.25f;
+    };
 
     for (std::size_t i = 0; i < ASTEROIDS.size(); ++i) {
         const auto& ast = ASTEROIDS[i];
@@ -48,15 +56,9 @@ void SpaceRenderer::renderBeltStandard(double sim_t,
             } catch (...) { continue; }
         }
 
-        float true_r   = (float)(ast.radius / Constants::AU);
-        float cam_dist = glm::length(obs_pos - cam);
-        float draw_r   = true_r;
-        if (cam_dist > 1e-10f) {
-            float min_au = (3.0f / screen_half_h) * half_fov_tan * cam_dist;
-            draw_r = std::max(true_r, min_au);
-        }
-
-        BodyVisual vis = { ast.name, asteroidColor(i), draw_r };
+        BodyVisual vis = { ast.name, asteroidColor(i), (float)(ast.radius / Constants::AU) };
+        if (!aboveHalfPixel(obs_pos, vis.visual_radius)) continue;
+        if (occludedBy(cam, obs_pos, occluders)) continue;
         drawBody(vis, obs_pos, view, proj, sun_scene, cam, /*emissive=*/true);
     }
 }

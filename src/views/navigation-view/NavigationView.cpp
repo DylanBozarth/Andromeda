@@ -365,6 +365,7 @@ void SpaceRenderer::renderImGuiNavigation(double sim_t,
                         m_pending_travel = { m_ctx_belt, dest,
                             ship.position(), ship.velocity(),
                             sim_t, 0.0, ot, true };
+                        m_status_text = makeStatusText(m_ctx_belt, ot);
                     } catch (...) {}
                     ImGui::CloseCurrentPopup();
                 };
@@ -461,6 +462,7 @@ void SpaceRenderer::renderImGuiNavigation(double sim_t,
                     m_pending_travel = { m_ctx_planet, dest,
                         ship.position(), ship.velocity(),
                         sim_t, 0.0, ot, true };
+                    m_status_text = makeStatusText(m_ctx_planet, ot);
                 } catch (...) {}
                 ImGui::CloseCurrentPopup();
             };
@@ -650,6 +652,7 @@ void SpaceRenderer::renderImGuiNavigation(double sim_t,
                 m_pending_travel = { m_ctx_belt, dest,
                     ship.position(), ship.velocity(),
                     sim_t, 0.0, ot, true };
+                m_status_text = makeStatusText(m_ctx_belt, ot);
             } catch (...) {}
             ImGui::CloseCurrentPopup();
         };

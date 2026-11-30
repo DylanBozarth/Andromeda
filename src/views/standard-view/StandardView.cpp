@@ -2,6 +2,7 @@
 #include "Solar-system-builder/renderer/SpaceRenderer.hpp"
 #include "Solar-system-builder/renderer/Colors.hpp"
 #include "Solar-system-builder/belts/BeltData.hpp"
+#include "Solar-system-builder/belts/BeltZone.hpp"
 #include "imgui.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
@@ -20,12 +21,7 @@ void SpaceRenderer::renderStandardScene(double sim_t,
                                          glm::vec3 cam,
                                          glm::vec3 sun_scene)
 {
-    (void)ship;
-
-    // Stars — rendered without depth write so they stay in the background
-    glDepthMask(GL_FALSE);
-    drawStars(view, proj);
-    glDepthMask(GL_TRUE);
+    m_std_occluders.clear();
 
     // Celestial bodies at observed (light-delayed) positions.
     // Emissive rendering — textures are shown at full brightness with no
@@ -48,11 +44,23 @@ void SpaceRenderer::renderStandardScene(double sim_t,
 
         drawBody(vis, obs_pos, view, proj, sun_scene, cam,
                  /*emissive=*/true, 1.0f, tex, 0.f, false, clouds, 0.f);
+        m_std_occluders.push_back({ obs_pos, vis.visual_radius });
     }
 
-    // Moons — true scale, minimum 3 px so small moons always have a visual presence
-    const float half_fov_tan = std::tan(glm::radians(m_standard_cam.fov * 0.5f));
-    const float screen_half_h = (float)m_h * 0.5f;
+    // Returns true when the body's projected screen radius is >= 0.5 pixels.
+    // Bodies that project smaller than a pixel still rasterize to 1 fragment,
+    // producing a false star-field effect — this check eliminates them.
+    auto aboveHalfPixel = [&](glm::vec3 center, float r_au) -> bool {
+        glm::vec4 cc = proj * view * glm::vec4(center, 1.f);
+        if (cc.w <= 0.f) return false;
+        glm::vec4 ec = proj * view * glm::vec4(center + glm::vec3(r_au, 0.f, 0.f), 1.f);
+        if (ec.w <= 0.f) return false;
+        float dx = (ec.x/ec.w - cc.x/cc.w) * 0.5f * (float)m_w;
+        float dy = (ec.y/ec.w - cc.y/cc.w) * 0.5f * (float)m_h;
+        return (dx*dx + dy*dy) >= 0.25f;
+    };
+
+    // Moons — true scale; cull any that project smaller than half a pixel
     for (const auto& vis : MOON_VISUALS) {
         glm::vec3 obs_pos;
         try {
@@ -64,17 +72,15 @@ void SpaceRenderer::renderStandardScene(double sim_t,
                 obs_pos = toAU_rel(p, m_scene_origin);
             } catch (...) { continue; }
         }
-        BodyVisual draw_vis = vis;
-        float cam_dist = glm::length(obs_pos - cam);
-        if (cam_dist > 1e-10f) {
-            float min_au = (3.0f / screen_half_h) * half_fov_tan * cam_dist;
-            draw_vis.visual_radius = std::max(draw_vis.visual_radius, min_au);
-        }
-        drawBody(draw_vis, obs_pos, view, proj, sun_scene, cam, /*emissive=*/true);
+        if (glm::length(obs_pos) > 1.0f) continue;
+        if (!aboveHalfPixel(obs_pos, vis.visual_radius)) continue;
+        if (occludedBy(cam, obs_pos, m_std_occluders)) continue;
+        drawBody(vis, obs_pos, view, proj, sun_scene, cam, /*emissive=*/true);
     }
 
-    // Belt asteroids — true scale with 3-pixel minimum visibility
-    renderBeltStandard(sim_t, sys, observer, view, proj, cam, sun_scene);
+    // Belt asteroids — only rendered when inside the belt zone
+    if (inBeltZone(ship.position()))
+        renderBeltStandard(sim_t, sys, observer, view, proj, cam, sun_scene, m_std_occluders);
 
     // Flash spheres — additive glow, no depth write
     {
@@ -134,10 +140,14 @@ void SpaceRenderer::renderImGuiStandard(double sim_t,
     struct BodyScreen { const char* name; float sx, sy, screen_r; };
     std::vector<BodyScreen> on_screen;
 
-    auto projectBody = [&](const BodyVisual& vis, float min_r) -> bool {
+    auto projectBody = [&](const BodyVisual& vis, float min_r,
+                           bool cull_occ = false, float max_dist_au = 0.f) -> bool {
         try {
             Vec3 rp = observer.observePosition(vis.name, sim_t, sys);
             glm::vec3 au = toAU_rel(rp, m_scene_origin);
+            if (max_dist_au > 0.f && glm::length(au) > max_dist_au) return false;
+            if (cull_occ && occludedBy(m_standard_cam.position(), au, m_std_occluders))
+                return false;
             glm::vec4 clip = vp * glm::vec4(au, 1.f);
             if (clip.w <= 0.f) return false;
             glm::vec3 ndc = glm::vec3(clip) / clip.w;
@@ -165,15 +175,17 @@ void SpaceRenderer::renderImGuiStandard(double sim_t,
     for (const auto& vis : BODY_VISUALS)
         projectBody(vis, 40.f);
 
-    // Moons — 20 px minimum click target
+    // Moons — 20 px minimum click target, hidden when behind a planet or > 1 AU away
     for (const auto& vis : MOON_VISUALS)
-        projectBody(vis, 20.f);
+        projectBody(vis, 20.f, /*cull_occ=*/true, /*max_dist_au=*/1.0f);
 
-    // Belt asteroids — same 20 px minimum click target
-    for (std::size_t i = 0; i < ASTEROIDS.size(); ++i) {
-        const auto& ast = ASTEROIDS[i];
-        BodyVisual vis = { ast.name, asteroidColor(i), (float)(ast.radius / Constants::AU) };
-        projectBody(vis, 20.f);
+    // Belt asteroids — only navigable when inside the belt zone
+    if (inBeltZone(ship.position())) {
+        for (std::size_t i = 0; i < ASTEROIDS.size(); ++i) {
+            const auto& ast = ASTEROIDS[i];
+            BodyVisual vis = { ast.name, asteroidColor(i), (float)(ast.radius / Constants::AU) };
+            projectBody(vis, 20.f, /*cull_occ=*/true);
+        }
     }
 
     auto* dl = ImGui::GetForegroundDrawList();
@@ -216,13 +228,8 @@ void SpaceRenderer::renderImGuiStandard(double sim_t,
         ImGui::TextColored({0.3f, 1.f, 0.5f, 1.f}, "%s", m_ctx_planet.c_str());
         ImGui::Separator();
 
-        auto issue = [&](OrbitType ot) {
-            try {
-                Vec3 dest = sys.getPosition(m_ctx_planet, sim_t);
-                m_pending_travel = { m_ctx_planet, dest,
-                    ship.position(), ship.velocity(),
-                    sim_t, 0.0, ot, true };
-            } catch (...) {}
+        auto issue = [&](OrbitType /*ot*/) {
+            m_status_text = "Switch to Navigation view to issue travel commands.";
             ImGui::CloseCurrentPopup();
         };
 

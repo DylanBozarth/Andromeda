@@ -1,6 +1,4 @@
 #include "SpaceRenderer.hpp"
-#include "Player-ship/zones/Zone.hpp"
-#include "Solar-system-builder/belts/BeltZone.hpp"
 #include "stb_image.h"
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
@@ -140,7 +138,6 @@ void SpaceRenderer::init(GLFWwindow* win, int width, int height) {
     m_lineShader = Shader(LINE_VERT, LINE_FRAG);
 
     m_sphere = Mesh::sphere();
-    m_stars  = Mesh::starField();
     m_cross  = Mesh::crossMarker(0.08f);
     m_circle = Mesh::circle();
 
@@ -305,16 +302,6 @@ void SpaceRenderer::drawRing(glm::vec3 pos, const glm::mat4& view, const glm::ma
     if (tex_id) glBindTexture(GL_TEXTURE_2D, 0);
 }
 
-void SpaceRenderer::drawStars(const glm::mat4& view, const glm::mat4& proj) {
-    // Stars rotate with the camera (move the star sphere with the camera)
-    glm::mat4 vp = proj * glm::mat4(glm::mat3(view));  // strip translation
-    m_lineShader.use();
-    m_lineShader.setMat4("u_vp", vp);
-    m_lineShader.setFloat("u_far", m_standard_cam.far_plane);
-    m_lineShader.setVec4("u_color", {0.9f, 0.9f, 0.9f, 0.8f});
-    m_stars.draw();
-}
-
 // ── Flash events ─────────────────────────────────────────────────────────────
 
 void SpaceRenderer::triggerFlash(const std::string& planet_name, double sim_t,
@@ -398,208 +385,11 @@ void SpaceRenderer::renderImGui(double sim_t,
                                 const Spacecraft& ship,
                                 const LightCone& observer)
 {
-    // ── Sim time ──────────────────────────────────────────────────────────────
-    // Rendered first so we can read its width and use it for centre-panel placement.
-    static float s_clock_w = 230.f;
-    ImGui::SetNextWindowPos({10.f, 10.f});
-    ImGui::SetNextWindowBgAlpha(0.65f);
-    ImGui::Begin("##clock", nullptr,
-        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
-        ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMouseInputs);
-
-    double days  = sim_t / 86400.0;
-    int    yr    = 2000 + (int)(days / 365.25);
-    ImGui::TextColored({0.3f, 1.f, 0.5f, 1.f}, "ANDROMEDA");
-    ImGui::Separator();
-    ImGui::Text("J2000 + %.1f days  (~%d AD)", days, yr);
-    ImGui::Text("Sim speed: 24x  (1 h real = 1 d sim)");
-    s_clock_w = ImGui::GetWindowWidth();
-    ImGui::End();
-
-    // ── Ship status ───────────────────────────────────────────────────────────
-    constexpr float SHIP_PANEL_W = 300.f;
-    constexpr float SHIP_PANEL_MARGIN = 10.f;
-    float ship_panel_x = (float)m_w - SHIP_PANEL_W - SHIP_PANEL_MARGIN;
-    ImGui::SetNextWindowPos({ship_panel_x, 10.f});
-    ImGui::SetNextWindowSize({SHIP_PANEL_W, 0.f});
-    ImGui::SetNextWindowBgAlpha(0.65f);
-    ImGui::Begin("##ship", nullptr,
-        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
-        ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMouseInputs);
-
-    ImGui::TextColored({1.0f, 0.08f, 0.55f, 1.f}, "%s", ship.name().c_str());
-    ImGui::Separator();
-
-    Vec3 earth_pos = sys.getPosition("Earth", sim_t);
-    double dist_earth_m = (ship.position() - earth_pos).length();
-    ImGui::Text("Dist from Earth:  %.3f AU", dist_earth_m / Constants::AU);
-
-    double spd_vs_earth = ship.speedRelativeTo("Earth", sim_t, sys);
-    ImGui::Text("Speed vs Earth:   %.2f km/s", spd_vs_earth / 1000.0);
-    ImGui::Text("Propellant:       %.0f kg",   ship.propellantMass());
-
-    ImGui::Spacing();
-    ImGui::TextColored({0.8f, 0.8f, 0.4f, 1.f}, "Light delays from ship");
-    ImGui::Separator();
-
-    static const char* DELAY_TARGETS[] = {
-        "Mercury","Venus","Earth","Mars","Jupiter","Saturn","Uranus","Neptune"
-    };
-    for (const char* name : DELAY_TARGETS) {
-        try {
-            ObservedState obs = observer.observe(name, sim_t, sys);
-            double delay_min  = obs.light_delay_s / 60.0;
-            if (delay_min < 60.0)
-                ImGui::Text("  %-8s  %.1f sim-min", name, delay_min);
-            else
-                ImGui::Text("  %-8s  %.1f sim-hr",  name, delay_min/60.0);
-        } catch (...) {}
-    }
-    ImGui::End();
-
-    // ── Camera / controls ─────────────────────────────────────────────────────
-    ImGui::SetNextWindowPos({10.f, (float)m_h - 65.f});
-    ImGui::SetNextWindowBgAlpha(0.50f);
-    ImGui::Begin("##help", nullptr,
-        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
-        ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMouseInputs);
-    ImGui::Text("Left-drag: orbit   Scroll: zoom   (camera locked to ship)");
-    ImGui::End();
-
-    // ── Light delay flash tester ──────────────────────────────────────────────
-    ImGui::SetNextWindowPos({(float)m_w - 310.f, 220.f}, ImGuiCond_Once);
-    ImGui::SetNextWindowSize({300.f, 0.f}, ImGuiCond_Once);
-    ImGui::SetNextWindowBgAlpha(0.72f);
-    ImGui::Begin("Light Flash Test", nullptr,
-        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav);
-
-    ImGui::TextColored({0.9f, 0.9f, 0.3f, 1.f},
-        "Trigger a flash at a planet.");
-    ImGui::TextDisabled("Glow appears when wavefront reaches ship.");
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    // One button per planet, color-coded
-    static const char* PLANET_NAMES[] = {
-        "Mercury","Venus","Earth","Mars","Jupiter","Saturn","Uranus","Neptune"
-    };
-    int per_row = 4;
-    for (int i = 0; i < 8; ++i) {
-        const BodyVisual* bv = findBodyVisual(PLANET_NAMES[i]);
-        if (bv) ImGui::PushStyleColor(ImGuiCol_Button,
-                     ImVec4(bv->color.r*0.7f, bv->color.g*0.7f, bv->color.b*0.7f, 1.f));
-        if (ImGui::Button(PLANET_NAMES[i], {64.f, 0.f}))
-            triggerFlash(PLANET_NAMES[i], sim_t, sys, ship);
-        if (bv) ImGui::PopStyleColor();
-        if ((i+1) % per_row != 0) ImGui::SameLine();
-    }
-
-    ImGui::Spacing();
-    ImGui::Separator();
-
-    // Status list — pending and recently arrived flashes
-    bool any = false;
-    float real_now = (float)glfwGetTime();
-    for (const auto& f : m_flashes) {
-        any = true;
-        const BodyVisual* bv = findBodyVisual(f.planet_name);
-        glm::vec3 col = bv ? bv->color : glm::vec3(1.f);
-
-        if (!f.arrived) {
-            double remaining_sim_s = f.t_arrive - sim_t;
-            double remaining_min   = remaining_sim_s / 60.0;
-            ImGui::TextColored({col.r, col.g, col.b, 1.f}, "  %s", f.planet_name.c_str());
-            ImGui::SameLine();
-            if (remaining_min < 60.0)
-                ImGui::Text("— arrives in %.1f sim-min", remaining_min);
-            else
-                ImGui::Text("— arrives in %.1f sim-hr", remaining_min/60.0);
-        } else {
-            float age = real_now - f.real_arrive;
-            if (age <= 4.0f) {
-                ImGui::TextColored({0.3f, 1.f, 0.5f, 1.f}, "  \xe2\x9c\x93 %s", f.planet_name.c_str());
-                ImGui::SameLine();
-                // Show what the delay was (in sim-time)
-                double delay_min = (f.t_arrive - f.t_emitted) / 60.0;
-                if (delay_min < 60.0)
-                    ImGui::Text("— %.1f sim-min delay", delay_min);
-                else
-                    ImGui::Text("— %.1f sim-hr delay",  delay_min/60.0);
-            }
-        }
-    }
-    if (!any) ImGui::TextDisabled("  No active flashes.");
-
-    ImGui::End();
-
-    // ── View toggle + Zone indicator (fixed at screen centre-top) ───────────
-    static float s_views_w = 240.f;
-    static float s_views_h = 36.f;
-    static float s_zone_w  = 200.f;
-
-    // Use ImGui's display size — always in logical (point) coordinates,
-    // unlike m_w which is the framebuffer pixel count and diverges on HiDPI.
-    float screen_w = ImGui::GetIO().DisplaySize.x;
-    float views_x  = std::max(10.f, screen_w * 0.5f - s_views_w * 0.5f);
-
-    ImGui::SetNextWindowPos({views_x, 10.f});
-    ImGui::SetNextWindowBgAlpha(0.70f);
-    ImGui::Begin("##views", nullptr,
-        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
-        ImGuiWindowFlags_NoNav);
-
-    ImGui::TextColored({0.6f, 0.6f, 0.6f, 1.f}, "VIEW");
-    ImGui::SameLine();
-
-    bool std_active = (m_view == ViewMode::Standard);
-    if (std_active)
-        ImGui::PushStyleColor(ImGuiCol_Button, {0.15f, 0.55f, 0.25f, 1.f});
-    if (ImGui::Button("Standard"))
-        m_view = ViewMode::Standard;
-    if (std_active)
-        ImGui::PopStyleColor();
-
-    ImGui::SameLine();
-
-    bool nav_active = (m_view == ViewMode::Navigation);
-    if (nav_active)
-        ImGui::PushStyleColor(ImGuiCol_Button, {0.15f, 0.45f, 0.65f, 1.f});
-    if (ImGui::Button("Navigation"))
-        m_view = ViewMode::Navigation;
-    if (nav_active)
-        ImGui::PopStyleColor();
-
-    s_views_w = ImGui::GetWindowWidth();
-    s_views_h = ImGui::GetWindowHeight();
-    ImGui::End();
-
-    // Zone indicator: same horizontal centre, directly below views bar.
-    float zone_x = std::max(10.f, screen_w * 0.5f - s_zone_w * 0.5f);
-    float zone_y = 10.f + s_views_h + 4.f;
-
-    auto planet_states = sys.getPlanetStates(sim_t);
-    auto zone = findZone(ship.position(), planet_states);
-
-    ImGui::SetNextWindowPos({zone_x, zone_y});
-    ImGui::SetNextWindowBgAlpha(0.60f);
-    ImGui::Begin("##zone", nullptr,
-        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
-        ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMouseInputs);
-    if (zone) {
-        ImGui::TextColored({0.9f, 0.7f, 0.2f, 1.f},
-                           "Zone: %s system", (*zone)->planet_name);
-    } else if (inBeltZone(ship.position())) {
-        ImGui::TextColored({0.9f, 0.75f, 0.5f, 1.f}, "Zone: Asteroid Belt");
-    } else {
-        ImGui::TextColored({0.5f, 0.7f, 1.0f, 1.f}, "Zone: The Void");
-    }
-    s_zone_w = ImGui::GetWindowWidth();
-    ImGui::End();
+    renderImGuiClock(sim_t);
+    renderImGuiShipStatus(sim_t, sys, ship, observer);
+    renderImGuiHelp();
+    renderImGuiFlashTester(sim_t, sys, ship);
+    renderImGuiViewSwitcher(sim_t, sys, ship);
 
     if (m_view == ViewMode::Standard)
         renderImGuiStandard(sim_t, sys, ship, observer);

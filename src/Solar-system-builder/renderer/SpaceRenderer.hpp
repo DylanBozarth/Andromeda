@@ -69,7 +69,6 @@ private:
     Shader m_lineShader;
 
     Mesh m_sphere;
-    Mesh m_stars;
     Mesh m_cross;
     Mesh m_circle;     // unit orbit ring, scaled per planet in solar view
     Mesh m_ring_disc;  // annular disc for Saturn's rings
@@ -107,7 +106,51 @@ private:
     // Belt asteroid positions computed in renderBeltNavigation, consumed by renderImGuiNavigation.
     struct BeltEntry { const char* name; glm::vec3 scene_pos; float vis_r; };
     std::vector<BeltEntry> m_belt_cache;
-    std::string            m_ctx_belt;   // asteroid under last right-click (nav overview)
+    std::string            m_ctx_belt;    // asteroid under last right-click (nav overview)
+    std::string            m_status_text; // "Low Orbit — Ceres" etc., updated on each command
+
+    // ── occlusion ────────────────────────────────────────────────────────────
+    // Sphere occluder for the standard view: populated each frame from the
+    // planet pass, then tested before drawing or click-targeting a moon or
+    // asteroid.  Using true physical radii (AU) so the hidden zone matches the
+    // rendered body exactly.
+    struct OccluderSphere { glm::vec3 pos; float radius; };
+
+    // Returns true when the line from |cam| to |body| passes through any sphere
+    // in |occs| that is strictly closer to the camera than |body| is.
+    static bool occludedBy(glm::vec3 cam, glm::vec3 body,
+                            const std::vector<OccluderSphere>& occs) {
+        glm::vec3 to_b   = body - cam;
+        float     dist_b = glm::length(to_b);
+        if (dist_b < 1e-12f) return false;
+        glm::vec3 d = to_b / dist_b;
+        for (const auto& o : occs) {
+            glm::vec3 to_o   = o.pos - cam;
+            float     dist_o = glm::length(to_o);
+            if (dist_o >= dist_b) continue;          // occluder farther than body
+            float t_ca = glm::dot(to_o, d);
+            if (t_ca < 0.f)   continue;              // occluder behind camera
+            float d2 = glm::dot(to_o, to_o) - t_ca * t_ca;
+            if (d2 <= o.radius * o.radius) return true;
+        }
+        return false;
+    }
+
+    // Planet occluder spheres rebuilt at the start of every standard-view frame.
+    // Moons and asteroids are skipped when their line of sight crosses one of these.
+    std::vector<OccluderSphere> m_std_occluders;
+
+    // Returns a human-readable status string for the given orbit command.
+    // Caller supplies the target body name and the orbit type just issued.
+    static std::string makeStatusText(const std::string& target, OrbitType ot) {
+        switch (ot) {
+            case OrbitType::LowPrograde:    return "Low Orbit \xE2\x80\x94 " + target;
+            case OrbitType::HighPrograde:   return "High Orbit \xE2\x80\x94 " + target;
+            case OrbitType::LowRetrograde:  return "Low Orbit (Retrograde) \xE2\x80\x94 " + target;
+            case OrbitType::HighRetrograde: return "High Orbit (Retrograde) \xE2\x80\x94 " + target;
+            default:                        return "Transiting to " + target;
+        }
+    }
 
     // ── helpers ──────────────────────────────────────────────────────────────
     // metres → true scene AU (Standard view), absolute — loses float precision
@@ -157,8 +200,6 @@ private:
                   glm::vec3 sun_scene, glm::vec3 cam_pos,
                   GLuint tex_id, float tex_offset_u = 0.f);
 
-    void drawStars (const glm::mat4& view, const glm::mat4& proj);
-
     void renderImGui(double sim_t, const SolarSystem& sys,
                      const Spacecraft& ship, const LightCone& observer);
 
@@ -181,11 +222,22 @@ private:
     void renderImGuiStandard(double sim_t, const SolarSystem& sys,
                               const Spacecraft& ship, const LightCone& observer);
 
+    // UI panels — defined in src/UI/
+    void renderImGuiClock(double sim_t);
+    void renderImGuiShipStatus(double sim_t, const SolarSystem& sys,
+                                const Spacecraft& ship, const LightCone& observer);
+    void renderImGuiHelp();
+    void renderImGuiFlashTester(double sim_t, const SolarSystem& sys,
+                                 const Spacecraft& ship);
+    void renderImGuiViewSwitcher(double sim_t, const SolarSystem& sys,
+                                  const Spacecraft& ship);
+
     // Belt rendering — defined in src/views/belts/BeltView.cpp.
     void renderBeltStandard(double sim_t, const SolarSystem& sys,
                              const LightCone& observer,
                              const glm::mat4& view, const glm::mat4& proj,
-                             glm::vec3 cam, glm::vec3 sun_scene);
+                             glm::vec3 cam, glm::vec3 sun_scene,
+                             const std::vector<OccluderSphere>& occluders);
 
     void renderBeltNavigation(double sim_t, const SolarSystem& sys,
                                const glm::mat4& view, const glm::mat4& proj,
