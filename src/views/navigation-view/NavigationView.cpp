@@ -2,6 +2,7 @@
 #include "Solar-system-builder/renderer/SpaceRenderer.hpp"
 #include "Solar-system-builder/renderer/Colors.hpp"
 #include "Solar-system-builder/data/MoonData.hpp"
+#include "Solar-system-builder/belts/BeltData.hpp"
 #include "math/Constants.hpp"
 #include "imgui.h"
 #include <glm/gtc/matrix_transform.hpp>
@@ -126,8 +127,16 @@ void SpaceRenderer::renderNavigationScene(double sim_t,
                                       glm::vec3 cam,
                                       glm::vec3 sun_scene)
 {
-    // ── Planet system drill-down scene ────────────────────────────────────────
+    // ── Drill-down dispatch ───────────────────────────────────────────────────
     if (!m_nav_drill.empty()) {
+        // Asteroid belt drill-down
+        if (m_nav_drill == "Asteroid Belt") {
+            renderBeltDrillScene(sim_t, sys, view, proj, cam, sun_scene);
+            m_nav_moon_cache.clear();
+            return;
+        }
+
+        // ── Planet system drill-down scene ────────────────────────────────────
         // Find the largest semi-major axis for log-scale compression
         float a_max_m = 1.f;
         for (const auto& m : MOONS)
@@ -252,6 +261,9 @@ void SpaceRenderer::renderNavigationScene(double sim_t,
     m_lineShader.setVec4("u_color", {1.0f, 0.08f, 0.55f, 1.0f});
     m_cross.draw();
 
+    // Belt asteroids in the nav overview
+    renderBeltNavigation(sim_t, sys, view, proj, cam, sun_scene);
+
     m_nav_moon_cache.clear();
 }
 
@@ -281,8 +293,94 @@ void SpaceRenderer::renderImGuiNavigation(double sim_t,
         return true;
     };
 
-    // ── Planet system view ─────────────────────────────────────────────────────
+    // ── Drill-down dispatch ───────────────────────────────────────────────────
     if (!m_nav_drill.empty()) {
+        // ── Asteroid belt drill-down ───────────────────────────────────────────
+        if (m_nav_drill == "Asteroid Belt") {
+            ImGui::SetNextWindowPos({10.f, 100.f});
+            ImGui::SetNextWindowBgAlpha(0.78f);
+            ImGui::Begin("##beltnav", nullptr,
+                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                ImGuiWindowFlags_NoNav);
+            ImGui::TextColored({0.9f, 0.75f, 0.5f, 1.f}, "Asteroid Belt");
+            ImGui::SameLine(0.f, 12.f);
+            if (ImGui::Button("<- Back")) {
+                m_nav_drill.clear();
+                m_nav_cam.target   = {0.f, 0.f, 0.f};
+                m_nav_cam.distance  = 40.f;
+                m_nav_cam.elevation = 80.f;
+            }
+            ImGui::End();
+
+            // Notable bodies always labelled in drill-down
+            static constexpr std::string_view NOTABLE[] = {
+                "Ceres", "Vesta", "Pallas", "Hygiea", "Interamnia",
+                "52 Europa", "Davida", "Patientia", "Aurora", "Euphrosyne"
+            };
+
+            std::vector<BodyScreen> belt_bodies;
+            for (const auto& entry : m_belt_cache) {
+                BodyScreen b; b.name = entry.name;
+                if (!project(entry.scene_pos, std::max(10.f, entry.vis_r * 50.f), b)) continue;
+                glm::vec4 ec = vp * glm::vec4(
+                    entry.scene_pos.x + entry.vis_r, entry.scene_pos.y, entry.scene_pos.z, 1.f);
+                if (ec.w > 0.f) {
+                    float esx = (ec.x / ec.w * 0.5f + 0.5f) * dsz.x;
+                    b.screen_r = std::max(b.screen_r, std::abs(esx - b.sx));
+                }
+                belt_bodies.push_back(b);
+
+                bool notable = false;
+                for (const auto& n : NOTABLE)
+                    if (n == std::string_view(entry.name)) { notable = true; break; }
+                if (notable && b.sx > -50.f && b.sx < dsz.x + 50.f &&
+                               b.sy > -50.f && b.sy < dsz.y + 50.f) {
+                    dl->AddText({b.sx + 7.f, b.sy - 6.f}, IM_COL32(0, 0, 0, 120), b.name);
+                    dl->AddText({b.sx + 6.f, b.sy - 7.f}, IM_COL32(190, 180, 155, 190), b.name);
+                }
+            }
+
+            // Right-click travel menu
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)
+                && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow)
+                && !ImGui::IsAnyItemHovered()) {
+                ImVec2 mp = ImGui::GetIO().MousePos;
+                m_ctx_belt.clear();
+                float best = 1e9f;
+                for (const auto& b : belt_bodies) {
+                    float dx = mp.x - b.sx, dy = mp.y - b.sy;
+                    float d  = std::sqrt(dx*dx + dy*dy);
+                    if (d < b.screen_r && d < best) { best = d; m_ctx_belt = b.name; }
+                }
+                if (!m_ctx_belt.empty()) ImGui::OpenPopup("##belt_drill_ctx");
+            }
+
+            if (ImGui::BeginPopup("##belt_drill_ctx")) {
+                ImGui::TextColored({0.9f, 0.75f, 0.5f, 1.f}, "%s", m_ctx_belt.c_str());
+                ImGui::Separator();
+                auto issue = [&](OrbitType ot) {
+                    try {
+                        Vec3 dest = sys.getPosition(m_ctx_belt, sim_t);
+                        m_pending_travel = { m_ctx_belt, dest,
+                            ship.position(), ship.velocity(),
+                            sim_t, 0.0, ot, true };
+                    } catch (...) {}
+                    ImGui::CloseCurrentPopup();
+                };
+                if (ImGui::MenuItem("Travel to"))               issue(OrbitType::None);
+                if (ImGui::MenuItem("Low Orbit"))               issue(OrbitType::LowPrograde);
+                if (ImGui::MenuItem("High Orbit"))              issue(OrbitType::HighPrograde);
+                ImGui::Separator();
+                if (ImGui::MenuItem("Low Orbit  (Retrograde)")) issue(OrbitType::LowRetrograde);
+                if (ImGui::MenuItem("High Orbit (Retrograde)")) issue(OrbitType::HighRetrograde);
+                ImGui::EndPopup();
+            }
+
+            return;  // skip planet system view
+        }
+
+        // ── Planet system view ─────────────────────────────────────────────────
         // ← Back navigation panel
         ImGui::SetNextWindowPos({10.f, 100.f});
         ImGui::SetNextWindowBgAlpha(0.78f);
@@ -421,40 +519,99 @@ void SpaceRenderer::renderImGuiNavigation(double sim_t,
         dl->AddText({b.sx + 8.f, b.sy - 8.f}, IM_COL32(190, 215, 255, 220), b.name);
     }
 
-    // Left-click on a planet → drill into its moon system
+    // Belt asteroids — project from cache, label the five largest
+    struct BeltScreen { const char* name; float sx, sy, screen_r; };
+    std::vector<BeltScreen> belt_screen;
+    for (const auto& entry : m_belt_cache) {
+        glm::vec4 clip = vp * glm::vec4(entry.scene_pos, 1.f);
+        if (clip.w <= 0.f) continue;
+        glm::vec3 ndc = glm::vec3(clip) / clip.w;
+        if (ndc.x < -2.f || ndc.x > 2.f || ndc.y < -2.f || ndc.y > 2.f) continue;
+        float sx = (ndc.x * 0.5f + 0.5f) * dsz.x;
+        float sy = (1.f - (ndc.y * 0.5f + 0.5f)) * dsz.y;
+        float sr = std::max(10.f, entry.vis_r * 50.f);
+        belt_screen.push_back({ entry.name, sx, sy, sr });
+
+        bool big = (std::string_view(entry.name) == "Ceres"      ||
+                    std::string_view(entry.name) == "Vesta"       ||
+                    std::string_view(entry.name) == "Pallas"      ||
+                    std::string_view(entry.name) == "Hygiea"      ||
+                    std::string_view(entry.name) == "Interamnia");
+        if (big && sx > -50.f && sx < dsz.x + 50.f && sy > -50.f && sy < dsz.y + 50.f) {
+            dl->AddText({sx + 7.f, sy - 6.f}, IM_COL32(0, 0, 0, 100), entry.name);
+            dl->AddText({sx + 6.f, sy - 7.f}, IM_COL32(190, 180, 155, 180), entry.name);
+        }
+    }
+
+    // "Asteroid Belt" region label in nav overview
+    {
+        glm::vec3 belt_pos = { 11.5f, 0.f, 0.f };
+        glm::vec4 belt_clip = vp * glm::vec4(belt_pos, 1.f);
+        if (belt_clip.w > 0.f) {
+            glm::vec3 ndc = glm::vec3(belt_clip) / belt_clip.w;
+            float bsx = (ndc.x * 0.5f + 0.5f) * dsz.x;
+            float bsy = (1.f - (ndc.y * 0.5f + 0.5f)) * dsz.y;
+            if (bsx > -150.f && bsx < dsz.x + 150.f && bsy > -30.f && bsy < dsz.y + 30.f) {
+                dl->AddText({bsx + 1.f, bsy - 11.f}, IM_COL32(0, 0, 0, 100), "Asteroid Belt");
+                dl->AddText({bsx,       bsy - 12.f}, IM_COL32(190, 170, 130, 160), "Asteroid Belt");
+            }
+        }
+    }
+
+    // Left-click on a planet → drill into its moon system;
+    // left-click on any asteroid → open the belt drill-down
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)
         && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow)
         && !ImGui::IsAnyItemHovered()) {
         ImVec2 mp = ImGui::GetIO().MousePos;
         float  best = 1e9f;
         std::string hit;
+        bool hit_is_belt = false;
         for (const auto& b : on_screen) {
             if (std::string_view(b.name) == "Sun") continue;
             float dx = mp.x - b.sx, dy = mp.y - b.sy;
             float d  = std::sqrt(dx*dx + dy*dy);
-            if (d < b.screen_r && d < best) { best = d; hit = b.name; }
+            if (d < b.screen_r && d < best) { best = d; hit = b.name; hit_is_belt = false; }
+        }
+        for (const auto& b : belt_screen) {
+            float dx = mp.x - b.sx, dy = mp.y - b.sy;
+            float d  = std::sqrt(dx*dx + dy*dy);
+            if (d < b.screen_r && d < best) { best = d; hit = b.name; hit_is_belt = true; }
         }
         if (!hit.empty()) {
-            m_nav_drill = hit;
+            m_nav_drill    = hit_is_belt ? "Asteroid Belt" : hit;
             m_nav_cam.target   = {0.f, 0.f, 0.f};
-            m_nav_cam.distance  = 25.f;
+            m_nav_cam.distance  = hit_is_belt ? 28.f : 25.f;
             m_nav_cam.elevation = 75.f;
         }
     }
 
-    // Right-click: travel to a planet
+    // Right-click: check planets first, then asteroids — open the appropriate popup
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)
         && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow)
         && !ImGui::IsAnyItemHovered()) {
         ImVec2 mp = ImGui::GetIO().MousePos;
         m_ctx_planet.clear();
+        m_ctx_belt.clear();
         float best = 1e9f;
         for (const auto& b : on_screen) {
             float dx = mp.x - b.sx, dy = mp.y - b.sy;
             float d  = std::sqrt(dx*dx + dy*dy);
             if (d < b.screen_r && d < best) { best = d; m_ctx_planet = b.name; }
         }
-        ImGui::OpenPopup("##solar_ctx");
+        for (const auto& b : belt_screen) {
+            float dx = mp.x - b.sx, dy = mp.y - b.sy;
+            float d  = std::sqrt(dx*dx + dy*dy);
+            if (d < b.screen_r && d < best) {
+                best = d;
+                m_ctx_planet.clear();
+                m_ctx_belt = b.name;
+            }
+        }
+        if (!m_ctx_belt.empty())
+            ImGui::OpenPopup("##belt_ctx");
+        else
+            ImGui::OpenPopup("##solar_ctx");
     }
 
     if (ImGui::BeginPopup("##solar_ctx")) {
@@ -481,6 +638,27 @@ void SpaceRenderer::renderImGuiNavigation(double sim_t,
                 }
             }
         }
+        ImGui::EndPopup();
+    }
+
+    if (ImGui::BeginPopup("##belt_ctx")) {
+        ImGui::TextColored({0.9f, 0.75f, 0.5f, 1.f}, "%s", m_ctx_belt.c_str());
+        ImGui::Separator();
+        auto issue_belt = [&](OrbitType ot) {
+            try {
+                Vec3 dest = sys.getPosition(m_ctx_belt, sim_t);
+                m_pending_travel = { m_ctx_belt, dest,
+                    ship.position(), ship.velocity(),
+                    sim_t, 0.0, ot, true };
+            } catch (...) {}
+            ImGui::CloseCurrentPopup();
+        };
+        if (ImGui::MenuItem("Travel to"))               issue_belt(OrbitType::None);
+        if (ImGui::MenuItem("Low Orbit"))               issue_belt(OrbitType::LowPrograde);
+        if (ImGui::MenuItem("High Orbit"))              issue_belt(OrbitType::HighPrograde);
+        ImGui::Separator();
+        if (ImGui::MenuItem("Low Orbit  (Retrograde)")) issue_belt(OrbitType::LowRetrograde);
+        if (ImGui::MenuItem("High Orbit (Retrograde)")) issue_belt(OrbitType::HighRetrograde);
         ImGui::EndPopup();
     }
 }

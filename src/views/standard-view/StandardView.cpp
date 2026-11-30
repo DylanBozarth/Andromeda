@@ -1,6 +1,7 @@
 #include "StandardView.hpp"
 #include "Solar-system-builder/renderer/SpaceRenderer.hpp"
 #include "Solar-system-builder/renderer/Colors.hpp"
+#include "Solar-system-builder/belts/BeltData.hpp"
 #include "imgui.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
@@ -71,6 +72,9 @@ void SpaceRenderer::renderStandardScene(double sim_t,
         }
         drawBody(draw_vis, obs_pos, view, proj, sun_scene, cam, /*emissive=*/true);
     }
+
+    // Belt asteroids — true scale with 3-pixel minimum visibility
+    renderBeltStandard(sim_t, sys, observer, view, proj, cam, sun_scene);
 
     // Flash spheres — additive glow, no depth write
     {
@@ -161,10 +165,16 @@ void SpaceRenderer::renderImGuiStandard(double sim_t,
     for (const auto& vis : BODY_VISUALS)
         projectBody(vis, 40.f);
 
-    // Moons — 20 px minimum click target; screen_r also drives label culling
-    std::size_t moon_start = on_screen.size();
+    // Moons — 20 px minimum click target
     for (const auto& vis : MOON_VISUALS)
         projectBody(vis, 20.f);
+
+    // Belt asteroids — same 20 px minimum click target
+    for (std::size_t i = 0; i < ASTEROIDS.size(); ++i) {
+        const auto& ast = ASTEROIDS[i];
+        BodyVisual vis = { ast.name, asteroidColor(i), (float)(ast.radius / Constants::AU) };
+        projectBody(vis, 20.f);
+    }
 
     auto* dl = ImGui::GetForegroundDrawList();
 

@@ -104,6 +104,11 @@ private:
     struct NavMoonEntry { const char* name; glm::vec3 scene_pos; float vis_r; };
     std::vector<NavMoonEntry> m_nav_moon_cache;
 
+    // Belt asteroid positions computed in renderBeltNavigation, consumed by renderImGuiNavigation.
+    struct BeltEntry { const char* name; glm::vec3 scene_pos; float vis_r; };
+    std::vector<BeltEntry> m_belt_cache;
+    std::string            m_ctx_belt;   // asteroid under last right-click (nav overview)
+
     // ── helpers ──────────────────────────────────────────────────────────────
     // metres → true scene AU (Standard view), absolute — loses float precision
     // at solar-system distances.  Use toAU_rel for anything rendered on screen.
@@ -175,5 +180,21 @@ private:
 
     void renderImGuiStandard(double sim_t, const SolarSystem& sys,
                               const Spacecraft& ship, const LightCone& observer);
+
+    // Belt rendering — defined in src/views/belts/BeltView.cpp.
+    void renderBeltStandard(double sim_t, const SolarSystem& sys,
+                             const LightCone& observer,
+                             const glm::mat4& view, const glm::mat4& proj,
+                             glm::vec3 cam, glm::vec3 sun_scene);
+
+    void renderBeltNavigation(double sim_t, const SolarSystem& sys,
+                               const glm::mat4& view, const glm::mat4& proj,
+                               glm::vec3 cam, glm::vec3 sun_scene);
+
+    // Belt drill-down top-down ring view — defined in BeltView.cpp.
+    void renderBeltDrillScene(double sim_t, const SolarSystem& sys,
+                               const glm::mat4& view, const glm::mat4& proj,
+                               glm::vec3 cam, glm::vec3 sun_scene);
+
     // triggerFlash is public so renderImGui can call it (renderImGui is non-const)
 };

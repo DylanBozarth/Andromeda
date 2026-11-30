@@ -1,5 +1,6 @@
 #include "SpaceRenderer.hpp"
 #include "Player-ship/zones/Zone.hpp"
+#include "Solar-system-builder/belts/BeltZone.hpp"
 #include "stb_image.h"
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
@@ -534,21 +535,15 @@ void SpaceRenderer::renderImGui(double sim_t,
 
     ImGui::End();
 
-    // ── View toggle + Zone indicator (centred, overlap-safe) ──────────────────
-    // Available horizontal band between the two side panels (8 px gap each side).
-    constexpr float GAP = 8.f;
-    float left_bound  = 10.f + s_clock_w + GAP;
-    float right_bound = ship_panel_x - GAP;
-    float band_centre = (left_bound + right_bound) * 0.5f;
-
-    // Track previous-frame widths so positions are stable after first frame.
+    // ── View toggle + Zone indicator (fixed at screen centre-top) ───────────
     static float s_views_w = 240.f;
     static float s_views_h = 36.f;
     static float s_zone_w  = 200.f;
 
-    // Position views bar: centred in band, clamped so it never exits the band.
-    float views_x = std::max(left_bound, band_centre - s_views_w * 0.5f);
-    views_x = std::min(views_x, right_bound - s_views_w);
+    // Use ImGui's display size — always in logical (point) coordinates,
+    // unlike m_w which is the framebuffer pixel count and diverges on HiDPI.
+    float screen_w = ImGui::GetIO().DisplaySize.x;
+    float views_x  = std::max(10.f, screen_w * 0.5f - s_views_w * 0.5f);
 
     ImGui::SetNextWindowPos({views_x, 10.f});
     ImGui::SetNextWindowBgAlpha(0.70f);
@@ -582,9 +577,8 @@ void SpaceRenderer::renderImGui(double sim_t,
     s_views_h = ImGui::GetWindowHeight();
     ImGui::End();
 
-    // Zone indicator: centred below the views bar.
-    float zone_x = std::max(left_bound, band_centre - s_zone_w * 0.5f);
-    zone_x = std::min(zone_x, right_bound - s_zone_w);
+    // Zone indicator: same horizontal centre, directly below views bar.
+    float zone_x = std::max(10.f, screen_w * 0.5f - s_zone_w * 0.5f);
     float zone_y = 10.f + s_views_h + 4.f;
 
     auto planet_states = sys.getPlanetStates(sim_t);
@@ -599,6 +593,8 @@ void SpaceRenderer::renderImGui(double sim_t,
     if (zone) {
         ImGui::TextColored({0.9f, 0.7f, 0.2f, 1.f},
                            "Zone: %s system", (*zone)->planet_name);
+    } else if (inBeltZone(ship.position())) {
+        ImGui::TextColored({0.9f, 0.75f, 0.5f, 1.f}, "Zone: Asteroid Belt");
     } else {
         ImGui::TextColored({0.5f, 0.7f, 1.0f, 1.f}, "Zone: The Void");
     }
