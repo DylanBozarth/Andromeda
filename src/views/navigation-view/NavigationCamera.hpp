@@ -4,11 +4,11 @@
 #include <algorithm>
 #include <cmath>
 
-// Orbital camera for the solar overview.
+// Orbital camera for the navigation overview.
 // Sits at target + distance*lookDir and looks back at target.
 // The solar system simulation is entirely unaware of this camera — it is a
 // pure observer that reads no simulation state and writes none.
-class SolarCamera {
+class NavigationCamera {
 public:
     glm::vec3 target     = {0.f, 0.f, 0.f};
     float     distance   = 50.f;

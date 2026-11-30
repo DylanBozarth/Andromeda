@@ -1,4 +1,4 @@
-#include "SolarView.hpp"
+#include "NavigationView.hpp"
 #include "Solar-system-builder/renderer/SpaceRenderer.hpp"
 #include "Solar-system-builder/renderer/Colors.hpp"
 #include "Solar-system-builder/data/MoonData.hpp"
@@ -14,15 +14,24 @@
 
 // Map a moon's planet-centric position to illustrative system-view space.
 // Uses log-scale compression so inner and outer moons are both legible.
-// a_moon_m: moon semi-major axis (m); a_max_m: largest in the system (m).
+// Preserves the full 3D direction (inclination maps to scene Y) so moons
+// are not forced onto a flat plane.
+// sim frame: X/Y ecliptic plane, Z ecliptic north → scene: X right, Y up, Z forward
 static glm::vec3 systemMoonPos(float a_moon_m, float a_max_m, Vec3 moon_local)
 {
     float a_ref  = a_max_m * 0.008f;
     float denom  = std::log(1.f + a_max_m / a_ref);
     float num    = std::log(1.f + a_moon_m / a_ref);
     float illust = 3.f + 17.f * num / denom;
-    float angle  = std::atan2((float)moon_local.y, (float)moon_local.x);
-    return { illust * std::cos(angle), 0.f, illust * std::sin(angle) };
+    double len = std::sqrt(moon_local.x*moon_local.x +
+                           moon_local.y*moon_local.y +
+                           moon_local.z*moon_local.z);
+    if (len < 1.0) len = 1.0;
+    return {
+        illust * (float)(moon_local.x / len),   // ecliptic X → scene X
+        illust * (float)(moon_local.z / len),   // ecliptic Z (north) → scene Y
+        illust * (float)(moon_local.y / len)    // ecliptic Y → scene Z
+    };
 }
 
 // Visual radius for a moon body in system-view scene units.
@@ -82,7 +91,7 @@ glm::vec3 shipSolarPos(Vec3 ship_pos, const SolarSystem& sys, double sim_t) {
 
 // ── SpaceRenderer::toSolarScene ───────────────────────────────────────────────
 
-glm::vec3 SpaceRenderer::toSolarScene(Vec3 v) {
+glm::vec3 SpaceRenderer::toNavigationScene(Vec3 v) {
     static constexpr float REAL[] = { 0.f, 0.387f, 0.723f, 1.000f, 1.524f,
                                        5.204f, 9.582f, 19.190f, 30.070f };
     static constexpr float ILLU[] = { 0.f, 3.5f,   5.5f,   7.5f,  10.0f,
@@ -108,7 +117,7 @@ glm::vec3 SpaceRenderer::toSolarScene(Vec3 v) {
 
 // ── SpaceRenderer::renderSolarScene ──────────────────────────────────────────
 
-void SpaceRenderer::renderSolarScene(double sim_t,
+void SpaceRenderer::renderNavigationScene(double sim_t,
                                       const SolarSystem& sys,
                                       const Spacecraft& ship,
                                       const LightCone& observer,
@@ -118,16 +127,16 @@ void SpaceRenderer::renderSolarScene(double sim_t,
                                       glm::vec3 sun_scene)
 {
     // ── Planet system drill-down scene ────────────────────────────────────────
-    if (!m_solar_drill.empty()) {
+    if (!m_nav_drill.empty()) {
         // Find the largest semi-major axis for log-scale compression
         float a_max_m = 1.f;
         for (const auto& m : MOONS)
-            if (std::string_view(m.parent) == m_solar_drill)
+            if (std::string_view(m.parent) == m_nav_drill)
                 a_max_m = std::max(a_max_m, (float)m.elements.a);
 
         // Planet sphere at scene origin
         for (const auto& vis : BODY_VISUALS) {
-            if (std::string_view(vis.name) != m_solar_drill) continue;
+            if (std::string_view(vis.name) != m_nav_drill) continue;
             BodyVisual pv = vis;
             pv.visual_radius = 1.3f;
             GLuint tex = findTexture(vis.name);
@@ -138,54 +147,57 @@ void SpaceRenderer::renderSolarScene(double sim_t,
 
         // Planet position in solar frame for relative moon positions
         Vec3 planet_pos;
-        try { planet_pos = sys.getPosition(m_solar_drill.c_str(), sim_t); }
-        catch (...) { return; }
+        try { planet_pos = sys.getPosition(m_nav_drill.c_str(), sim_t); }
+        catch (...) { m_nav_moon_cache.clear(); return; }
 
-        // Orbit rings for large moons (radius > 100 km)
-        glDepthMask(GL_FALSE);
-        m_lineShader.use();
-        m_lineShader.setFloat("u_far", m_solar_cam.far_plane);
+        // ── Collect moon positions ────────────────────────────────────────────
+        struct TempMoon { const CelestialBody* moon; float illust_r; glm::vec3 pos; float vis_r; };
+        std::vector<TempMoon> temp;
         for (const auto& m : MOONS) {
-            if (std::string_view(m.parent) != m_solar_drill) continue;
-            if (m.radius < 1e5) continue;  // skip moons smaller than 100 km
-            float a_m    = (float)m.elements.a;
-            float a_ref  = a_max_m * 0.008f;
-            float denom  = std::log(1.f + a_max_m / a_ref);
-            float num    = std::log(1.f + a_m     / a_ref);
-            float r_ring = 3.f + 17.f * num / denom;
-            bool retrograde = m.elements.i > 1.5708f;  // i > 90°
-            glm::vec4 ring_col = retrograde
-                ? glm::vec4{0.95f, 0.60f, 0.25f, 0.30f}
-                : glm::vec4{0.40f, 0.80f, 0.95f, 0.30f};
-            glm::mat4 ring_model = glm::scale(glm::mat4(1.f), glm::vec3(r_ring));
-            m_lineShader.setMat4("u_vp", proj * view * ring_model);
-            m_lineShader.setVec4("u_color", ring_col);
-            m_circle.draw();
-        }
-        glDepthMask(GL_TRUE);
-
-        // Moon spheres
-        for (const auto& m : MOONS) {
-            if (std::string_view(m.parent) != m_solar_drill) continue;
+            if (std::string_view(m.parent) != m_nav_drill) continue;
             Vec3 moon_solar;
             try { moon_solar = sys.getPosition(m.name, sim_t); }
             catch (...) { continue; }
-
-            glm::vec3 scene_pos = systemMoonPos(
-                (float)m.elements.a, a_max_m, moon_solar - planet_pos);
-
-            // Find color from MOON_VISUALS
-            glm::vec3 color = {0.80f, 0.80f, 0.85f};
-            for (const auto& mv : MOON_VISUALS)
-                if (std::string_view(mv.name) == std::string_view(m.name))
-                    { color = mv.color; break; }
-
-            BodyVisual mv_draw = {m.name, color, moonVisRadius(m.radius)};
-            drawBody(mv_draw, scene_pos, view, proj, sun_scene, cam, /*emissive=*/true);
+            glm::vec3 p = systemMoonPos((float)m.elements.a, a_max_m, moon_solar - planet_pos);
+            temp.push_back({ &m, glm::length(p), p, moonVisRadius(m.radius) });
         }
 
-        // Ship marker at its illustrative position in system space
-        // (use real distance from planet, same log-scale)
+        // ── Repulsion: push overlapping moons apart, then reproject to shell ─
+        const float MIN_SEP = 0.8f;
+        for (int iter = 0; iter < 20; ++iter) {
+            for (std::size_t i = 0; i < temp.size(); ++i) {
+                for (std::size_t j = i + 1; j < temp.size(); ++j) {
+                    glm::vec3 d = temp[j].pos - temp[i].pos;
+                    float dist  = glm::length(d);
+                    if (dist < MIN_SEP && dist > 1e-5f) {
+                        float push = (MIN_SEP - dist) * 0.5f;
+                        glm::vec3 dir = d / dist;
+                        temp[i].pos -= dir * push;
+                        temp[j].pos += dir * push;
+                    }
+                }
+            }
+            // Reproject each moon back onto its orbital shell
+            for (auto& t : temp) {
+                float cur_r = glm::length(t.pos);
+                if (cur_r > 1e-5f)
+                    t.pos = t.pos * (t.illust_r / cur_r);
+            }
+        }
+
+        // ── Render moon spheres and populate cache for ImGui ─────────────────
+        m_nav_moon_cache.clear();
+        for (const auto& t : temp) {
+            glm::vec3 color = {0.80f, 0.80f, 0.85f};
+            for (const auto& mv : MOON_VISUALS)
+                if (std::string_view(mv.name) == std::string_view(t.moon->name))
+                    { color = mv.color; break; }
+            BodyVisual mv_draw = {t.moon->name, color, t.vis_r};
+            drawBody(mv_draw, t.pos, view, proj, sun_scene, cam, /*emissive=*/true);
+            m_nav_moon_cache.push_back({t.moon->name, t.pos, t.vis_r});
+        }
+
+        // Ship marker
         try {
             Vec3 ship_local = ship.position() - planet_pos;
             float a_ship = (float)ship_local.length();
@@ -194,7 +206,7 @@ void SpaceRenderer::renderSolarScene(double sim_t,
             drawBody(sv, ship_scene, view, proj, sun_scene, cam, true);
         } catch (...) {}
 
-        return;  // skip normal solar overview rendering
+        return;  // skip normal navigation overview rendering
     }
 
     // ── Solar overview scene ──────────────────────────────────────────────────
@@ -236,44 +248,22 @@ void SpaceRenderer::renderSolarScene(double sim_t,
         glm::translate(glm::mat4(1.f), ship_scene), glm::vec3(10.0f));
     m_lineShader.use();
     m_lineShader.setMat4("u_vp", proj * view * model);
-    m_lineShader.setFloat("u_far", m_solar_cam.far_plane);
+    m_lineShader.setFloat("u_far", m_nav_cam.far_plane);
     m_lineShader.setVec4("u_color", {1.0f, 0.08f, 0.55f, 1.0f});
     m_cross.draw();
 
-    // Orbit rings
-    struct Ring { float radius; glm::vec4 color; };
-    static constexpr Ring RINGS[] = {
-        {  3.5f, {0.60f, 0.55f, 0.50f, 0.35f} },
-        {  5.5f, {0.95f, 0.85f, 0.60f, 0.35f} },
-        {  7.5f, {0.25f, 0.60f, 1.00f, 0.40f} },
-        { 10.0f, {0.90f, 0.40f, 0.25f, 0.40f} },
-        { 14.0f, {0.95f, 0.80f, 0.60f, 0.35f} },
-        { 19.0f, {1.00f, 0.95f, 0.70f, 0.35f} },
-        { 25.0f, {0.55f, 0.90f, 0.95f, 0.35f} },
-        { 31.0f, {0.30f, 0.50f, 1.00f, 0.35f} },
-    };
-
-    glDepthMask(GL_FALSE);
-    m_lineShader.use();
-    m_lineShader.setFloat("u_far", m_solar_cam.far_plane);
-    for (const auto& r : RINGS) {
-        glm::mat4 ring_model = glm::scale(glm::mat4(1.f), glm::vec3(r.radius));
-        m_lineShader.setMat4("u_vp", proj * view * ring_model);
-        m_lineShader.setVec4("u_color", r.color);
-        m_circle.draw();
-    }
-    glDepthMask(GL_TRUE);
+    m_nav_moon_cache.clear();
 }
 
 // ── SpaceRenderer::renderImGuiSolar ──────────────────────────────────────────
 
-void SpaceRenderer::renderImGuiSolar(double sim_t,
+void SpaceRenderer::renderImGuiNavigation(double sim_t,
                                       const SolarSystem& sys,
                                       const Spacecraft& ship,
                                       const LightCone& observer)
 {
     float     aspect = (m_h > 0) ? (float)m_w / (float)m_h : 1.f;
-    glm::mat4 vp     = m_solar_cam.projMatrix(aspect) * m_solar_cam.viewMatrix();
+    glm::mat4 vp     = m_nav_cam.projMatrix(aspect) * m_nav_cam.viewMatrix();
     ImVec2    dsz    = ImGui::GetIO().DisplaySize;
     auto*     dl     = ImGui::GetForegroundDrawList();
 
@@ -292,7 +282,7 @@ void SpaceRenderer::renderImGuiSolar(double sim_t,
     };
 
     // ── Planet system view ─────────────────────────────────────────────────────
-    if (!m_solar_drill.empty()) {
+    if (!m_nav_drill.empty()) {
         // ← Back navigation panel
         ImGui::SetNextWindowPos({10.f, 100.f});
         ImGui::SetNextWindowBgAlpha(0.78f);
@@ -301,51 +291,32 @@ void SpaceRenderer::renderImGuiSolar(double sim_t,
             ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
             ImGuiWindowFlags_NoNav);
         ImGui::TextColored({0.9f, 0.7f, 0.2f, 1.f},
-                           "%s System", m_solar_drill.c_str());
+                           "%s System", m_nav_drill.c_str());
         ImGui::SameLine(0.f, 12.f);
         if (ImGui::Button("<- Back")) {
-            m_solar_drill.clear();
-            m_solar_cam.target   = {0.f, 0.f, 0.f};
-            m_solar_cam.distance  = 40.f;
-            m_solar_cam.elevation = 80.f;
+            m_nav_drill.clear();
+            m_nav_cam.target   = {0.f, 0.f, 0.f};
+            m_nav_cam.distance  = 40.f;
+            m_nav_cam.elevation = 80.f;
         }
         ImGui::End();
-
-        // Find scale (same as scene rendering)
-        float a_max_m = 1.f;
-        for (const auto& m : MOONS)
-            if (std::string_view(m.parent) == m_solar_drill)
-                a_max_m = std::max(a_max_m, (float)m.elements.a);
-
-        Vec3 planet_pos;
-        try { planet_pos = sys.getPosition(m_solar_drill.c_str(), sim_t); }
-        catch (...) { return; }
 
         // Collect all bodies in system view for hit detection + labels
         std::vector<BodyScreen> sys_bodies;
 
         // Planet at origin
         {
-            BodyScreen b; b.name = m_solar_drill.c_str();
+            BodyScreen b; b.name = m_nav_drill.c_str();
             if (project({0.f, 0.f, 0.f}, 50.f, b))
                 sys_bodies.push_back(b);
         }
 
-        // Moons
-        for (const auto& m : MOONS) {
-            if (std::string_view(m.parent) != m_solar_drill) continue;
-            Vec3 moon_solar;
-            try { moon_solar = sys.getPosition(m.name, sim_t); }
-            catch (...) { continue; }
-            glm::vec3 scene_pos = systemMoonPos(
-                (float)m.elements.a, a_max_m, moon_solar - planet_pos);
-
-            BodyScreen b; b.name = m.name;
-            float vis_r = moonVisRadius(m.radius);
-            if (!project(scene_pos, std::max(12.f, vis_r * 60.f), b)) continue;
-
-            // Refine screen_r using the visual radius offset
-            glm::vec4 ec = vp * glm::vec4(scene_pos.x + vis_r, scene_pos.y, scene_pos.z, 1.f);
+        // Moons from cached spread positions (computed in renderNavigationScene)
+        for (const auto& entry : m_nav_moon_cache) {
+            BodyScreen b; b.name = entry.name;
+            if (!project(entry.scene_pos, std::max(12.f, entry.vis_r * 60.f), b)) continue;
+            glm::vec4 ec = vp * glm::vec4(
+                entry.scene_pos.x + entry.vis_r, entry.scene_pos.y, entry.scene_pos.z, 1.f);
             if (ec.w > 0.f) {
                 float esx = (ec.x / ec.w * 0.5f + 0.5f) * dsz.x;
                 b.screen_r = std::max(b.screen_r, std::abs(esx - b.sx));
@@ -358,7 +329,7 @@ void SpaceRenderer::renderImGuiSolar(double sim_t,
             if (b.sx < -50.f || b.sx > dsz.x + 50.f) continue;
             if (b.sy < -50.f || b.sy > dsz.y + 50.f) continue;
 
-            bool is_planet = (std::string_view(b.name) == m_solar_drill);
+            bool is_planet = (std::string_view(b.name) == m_nav_drill);
             if (is_planet) {
                 dl->AddText({b.sx + 9.f, b.sy - 7.f}, IM_COL32(0, 0, 0, 160), b.name);
                 dl->AddText({b.sx + 8.f, b.sy - 8.f}, IM_COL32(190, 215, 255, 220), b.name);
@@ -450,17 +421,6 @@ void SpaceRenderer::renderImGuiSolar(double sim_t,
         dl->AddText({b.sx + 8.f, b.sy - 8.f}, IM_COL32(190, 215, 255, 220), b.name);
     }
 
-    // Click hint under each planet (shown when not in a system view)
-    for (const auto& b : on_screen) {
-        if (std::string_view(b.name) == "Sun") continue;
-        if (b.sx < -50.f || b.sx > dsz.x + 50.f) continue;
-        if (b.sy < -50.f || b.sy > dsz.y + 50.f) continue;
-        dl->AddText({b.sx + 9.f, b.sy + 6.f}, IM_COL32(0, 0, 0, 100),
-                    "click to open");
-        dl->AddText({b.sx + 8.f, b.sy + 5.f}, IM_COL32(140, 160, 180, 130),
-                    "click to open");
-    }
-
     // Left-click on a planet → drill into its moon system
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)
         && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow)
@@ -475,10 +435,10 @@ void SpaceRenderer::renderImGuiSolar(double sim_t,
             if (d < b.screen_r && d < best) { best = d; hit = b.name; }
         }
         if (!hit.empty()) {
-            m_solar_drill = hit;
-            m_solar_cam.target   = {0.f, 0.f, 0.f};
-            m_solar_cam.distance  = 25.f;
-            m_solar_cam.elevation = 75.f;
+            m_nav_drill = hit;
+            m_nav_cam.target   = {0.f, 0.f, 0.f};
+            m_nav_cam.distance  = 25.f;
+            m_nav_cam.elevation = 75.f;
         }
     }
 
@@ -502,10 +462,10 @@ void SpaceRenderer::renderImGuiSolar(double sim_t,
             ImGui::TextColored({0.3f, 1.f, 0.5f, 1.f}, "%s", m_ctx_planet.c_str());
             ImGui::Separator();
             if (ImGui::MenuItem("Open System")) {
-                m_solar_drill = m_ctx_planet;
-                m_solar_cam.target   = {0.f, 0.f, 0.f};
-                m_solar_cam.distance  = 25.f;
-                m_solar_cam.elevation = 75.f;
+                m_nav_drill = m_ctx_planet;
+                m_nav_cam.target   = {0.f, 0.f, 0.f};
+                m_nav_cam.distance  = 25.f;
+                m_nav_cam.elevation = 75.f;
                 ImGui::CloseCurrentPopup();
             }
         } else {
@@ -514,10 +474,10 @@ void SpaceRenderer::renderImGuiSolar(double sim_t,
             for (const auto& vis : BODY_VISUALS) {
                 if (std::string_view(vis.name) == "Sun") continue;
                 if (ImGui::MenuItem(vis.name)) {
-                    m_solar_drill = vis.name;
-                    m_solar_cam.target   = {0.f, 0.f, 0.f};
-                    m_solar_cam.distance  = 25.f;
-                    m_solar_cam.elevation = 75.f;
+                    m_nav_drill = vis.name;
+                    m_nav_cam.target   = {0.f, 0.f, 0.f};
+                    m_nav_cam.distance  = 25.f;
+                    m_nav_cam.elevation = 75.f;
                 }
             }
         }

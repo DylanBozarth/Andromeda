@@ -139,6 +139,15 @@ int main() {
 
                         ship.teleport(sv.position + Vec3{r_orb, 0.0, 0.0},
                                       sv.velocity  + Vec3{0.0,   0.0, vz});
+                    } else if (r_body > 0.0) {
+                        // Body has a known radius but no GM (small irregular moon).
+                        // Still place at scaled orbit distance; inherit the body's
+                        // own velocity so the ship stays co-located with it.
+                        bool low = (tr.orbit_type == OrbitType::LowPrograde ||
+                                    tr.orbit_type == OrbitType::LowRetrograde);
+                        double r_orb = low ? r_body * 1.1 : r_body * 10.0;
+                        StateVector sv = system.getState(tr.target_name, now_sim_t);
+                        ship.teleport(sv.position + Vec3{r_orb, 0.0, 0.0}, sv.velocity);
                     }
                 } else if (tr.duration_sim_s <= 0.0) {
                     // Instant travel: proximity placement with no physics.

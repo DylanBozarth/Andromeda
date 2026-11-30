@@ -6,15 +6,15 @@
 #include "Solar-system-builder/simulation/SolarSystem.hpp"
 #include "Player-ship/spacecraft/Spacecraft.hpp"
 #include "Player-ship/observation/LightCone.hpp"
-#include "views/solar-view/SolarView.hpp"
-#include "views/solar-view/SolarCamera.hpp"
+#include "views/navigation-view/NavigationView.hpp"
+#include "views/navigation-view/NavigationCamera.hpp"
 #include "views/standard-view/StandardView.hpp"
 #include "views/standard-view/StandardCamera.hpp"
 #include <glm/glm.hpp>
 #include <vector>
 #include <string>
 
-enum class ViewMode  { Standard, Solar };
+enum class ViewMode  { Standard, Navigation };
 enum class OrbitType { None, LowPrograde, HighPrograde, LowRetrograde, HighRetrograde };
 
 // Issued by SpaceRenderer when the player selects a travel or orbit option.
@@ -75,7 +75,7 @@ private:
     Mesh m_ring_disc;  // annular disc for Saturn's rings
 
     StandardCamera m_standard_cam;  // follow/cockpit camera for standard view
-    SolarCamera    m_solar_cam;     // orbital camera for solar overview
+    NavigationCamera m_nav_cam;     // orbital camera for navigation overview
     ViewMode m_view = ViewMode::Standard;
 
     // Double-precision rendering origin set at the top of render() each frame.
@@ -98,7 +98,11 @@ private:
     // Travel system — renderer populates, main.cpp consumes
     TravelRequest m_pending_travel;
     std::string   m_ctx_planet;    // planet identified by last right-click
-    std::string   m_solar_drill;   // empty = solar overview; non-empty = planet system view
+    std::string   m_nav_drill;     // empty = nav overview; non-empty = planet system view
+
+    // Spread moon positions computed in renderNavigationScene, consumed by renderImGuiNavigation.
+    struct NavMoonEntry { const char* name; glm::vec3 scene_pos; float vis_r; };
+    std::vector<NavMoonEntry> m_nav_moon_cache;
 
     // ── helpers ──────────────────────────────────────────────────────────────
     // metres → true scene AU (Standard view), absolute — loses float precision
@@ -122,13 +126,13 @@ private:
     // Preserves orbital angle; maps true AU distance through a piecewise-
     // linear table that spreads planets evenly for readability.
     // Add an entry here when adding new bodies to the illustrative layout.
-    static glm::vec3 toSolarScene(Vec3 v);
+    static glm::vec3 toNavigationScene(Vec3 v);
 
     // Map a real position to scene space for the active view.
     // Add a branch here for every new ViewMode so all callers stay consistent.
     glm::vec3 toScene(Vec3 v) const {
         switch (m_view) {
-            case ViewMode::Solar:    return toSolarScene(v);
+            case ViewMode::Navigation: return toNavigationScene(v);
             case ViewMode::Standard: // fall through
             default:                 return toAU(v);
         }
@@ -153,12 +157,12 @@ private:
     void renderImGui(double sim_t, const SolarSystem& sys,
                      const Spacecraft& ship, const LightCone& observer);
 
-    // View-specific scene rendering — defined in src/views/solar-view/ and
+    // View-specific scene rendering — defined in src/views/navigation-view/ and
     // src/views/standard-view/ respectively.
-    void renderSolarScene(double sim_t, const SolarSystem& sys,
-                          const Spacecraft& ship, const LightCone& observer,
-                          const glm::mat4& view, const glm::mat4& proj,
-                          glm::vec3 cam, glm::vec3 sun_scene);
+    void renderNavigationScene(double sim_t, const SolarSystem& sys,
+                               const Spacecraft& ship, const LightCone& observer,
+                               const glm::mat4& view, const glm::mat4& proj,
+                               glm::vec3 cam, glm::vec3 sun_scene);
 
     void renderStandardScene(double sim_t, const SolarSystem& sys,
                               const Spacecraft& ship, const LightCone& observer,
@@ -166,8 +170,8 @@ private:
                               glm::vec3 cam, glm::vec3 sun_scene);
 
     // View-specific ImGui overlays — defined in the same view files.
-    void renderImGuiSolar(double sim_t, const SolarSystem& sys,
-                           const Spacecraft& ship, const LightCone& observer);
+    void renderImGuiNavigation(double sim_t, const SolarSystem& sys,
+                               const Spacecraft& ship, const LightCone& observer);
 
     void renderImGuiStandard(double sim_t, const SolarSystem& sys,
                               const Spacecraft& ship, const LightCone& observer);

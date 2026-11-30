@@ -120,15 +120,15 @@ void SpaceRenderer::init(GLFWwindow* win, int width, int height) {
         if (r->m_view == ViewMode::Standard)
             r->m_standard_cam.handleScroll((float)yoff);
         else
-            r->m_solar_cam.handleScroll((float)yoff);
+            r->m_nav_cam.handleScroll((float)yoff);
     });
 
-    // Solar overview camera — top-down, centred on the Sun
-    m_solar_cam.target       = {0.f, 0.f, 0.f};
-    m_solar_cam.distance     = 40.f;
-    m_solar_cam.elevation    = 80.f;
-    m_solar_cam.azimuth      = 0.f;
-    m_solar_cam.max_distance = 60.f;
+    // Navigation camera — top-down, centred on the Sun
+    m_nav_cam.target       = {0.f, 0.f, 0.f};
+    m_nav_cam.distance     = 40.f;
+    m_nav_cam.elevation    = 80.f;
+    m_nav_cam.azimuth      = 0.f;
+    m_nav_cam.max_distance = 60.f;
 
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
@@ -195,7 +195,7 @@ void SpaceRenderer::processInput(GLFWwindow* win, const Spacecraft& /*ship*/) {
         if (m_view == ViewMode::Standard)
             m_standard_cam.handleMouse((float)delta.x, (float)delta.y);
         else
-            m_solar_cam.handleMouse((float)delta.x, (float)delta.y);
+            m_nav_cam.handleMouse((float)delta.x, (float)delta.y);
     }
     m_lastMouse = mouse;
     m_rightDown = orbit;
@@ -349,7 +349,7 @@ void SpaceRenderer::render(double sim_t,
     m_standard_cam.target = {0.f, 0.f, 0.f};
 
     glViewport(0, 0, m_w, m_h);
-    if (m_view == ViewMode::Solar)
+    if (m_view == ViewMode::Navigation)
         glClearColor(0.f, 0.02f, 0.07f, 1.f);
     else
         glClearColor(0.f, 0.f, 0.015f, 1.f);
@@ -365,19 +365,19 @@ void SpaceRenderer::render(double sim_t,
         proj = m_standard_cam.projMatrix(aspect);
         cam  = m_standard_cam.position();
     } else {
-        m_solar_cam.near_plane = std::max(1.0e-13f, m_solar_cam.distance * 0.001f);
-        view = m_solar_cam.viewMatrix();
-        proj = m_solar_cam.projMatrix(aspect);
-        cam  = m_solar_cam.position();
+        m_nav_cam.near_plane = std::max(1.0e-13f, m_nav_cam.distance * 0.001f);
+        view = m_nav_cam.viewMatrix();
+        proj = m_nav_cam.projMatrix(aspect);
+        cam  = m_nav_cam.position();
     }
 
     // Sun scene position: illustrative origin in solar view, real offset in standard.
-    glm::vec3 sun_scene = (m_view == ViewMode::Solar)
+    glm::vec3 sun_scene = (m_view == ViewMode::Navigation)
                         ? glm::vec3{0.f, 0.f, 0.f}
                         : toAU_rel(Vec3{0.0, 0.0, 0.0}, m_scene_origin);
 
-    if (m_view == ViewMode::Solar)
-        renderSolarScene(sim_t, sys, ship, observer, view, proj, cam, sun_scene);
+    if (m_view == ViewMode::Navigation)
+        renderNavigationScene(sim_t, sys, ship, observer, view, proj, cam, sun_scene);
     else
         renderStandardScene(sim_t, sys, ship, observer, view, proj, cam, sun_scene);
 
@@ -570,12 +570,12 @@ void SpaceRenderer::renderImGui(double sim_t,
 
     ImGui::SameLine();
 
-    bool sol_active = (m_view == ViewMode::Solar);
-    if (sol_active)
+    bool nav_active = (m_view == ViewMode::Navigation);
+    if (nav_active)
         ImGui::PushStyleColor(ImGuiCol_Button, {0.15f, 0.45f, 0.65f, 1.f});
-    if (ImGui::Button("Solar System"))
-        m_view = ViewMode::Solar;
-    if (sol_active)
+    if (ImGui::Button("Navigation"))
+        m_view = ViewMode::Navigation;
+    if (nav_active)
         ImGui::PopStyleColor();
 
     s_views_w = ImGui::GetWindowWidth();
@@ -607,6 +607,6 @@ void SpaceRenderer::renderImGui(double sim_t,
 
     if (m_view == ViewMode::Standard)
         renderImGuiStandard(sim_t, sys, ship, observer);
-    else if (m_view == ViewMode::Solar)
-        renderImGuiSolar(sim_t, sys, ship, observer);
+    else if (m_view == ViewMode::Navigation)
+        renderImGuiNavigation(sim_t, sys, ship, observer);
 }
