@@ -1,6 +1,8 @@
 #include "StandardView.hpp"
 #include "Solar-system-builder/renderer/SpaceRenderer.hpp"
 #include "Solar-system-builder/renderer/Colors.hpp"
+#include "Solar-system-builder/data/MoonData.hpp"
+#include "Player-ship/zones/Zone.hpp"
 #include "imgui.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
@@ -158,24 +160,47 @@ void SpaceRenderer::renderImGuiStandard(double sim_t,
     for (const auto& vis : MOON_VISUALS)
         projectBody(vis, 20.f);
 
-    auto* dl = ImGui::GetForegroundDrawList();
-
-    // Planet labels
-    for (std::size_t i = 0; i < moon_start; ++i) {
-        const auto& b = on_screen[i];
-        if (b.sx < -50.f || b.sx > dsz.x + 50.f) continue;
-        if (b.sy < -50.f || b.sy > dsz.y + 50.f) continue;
-        dl->AddText({b.sx + 9.f, b.sy - 7.f}, IM_COL32(0,   0,   0,   160), b.name);
-        dl->AddText({b.sx + 8.f, b.sy - 8.f}, IM_COL32(190, 215, 255, 200), b.name);
+    // Determine which planetary zone the ship currently occupies.
+    // Labels are only rendered for the zone's planet and its moons;
+    // deep-space (no zone) shows no labels at all.
+    const Zone* current_zone = nullptr;
+    {
+        auto planet_states = sys.getPlanetStates(sim_t);
+        auto zone_opt = findZone(m_scene_origin, planet_states);
+        if (zone_opt) current_zone = *zone_opt;
     }
 
-    // Moon labels — always shown when on screen, dimmer than planet labels
-    for (std::size_t i = moon_start; i < on_screen.size(); ++i) {
-        const auto& b = on_screen[i];
-        if (b.sx < -50.f || b.sx > dsz.x + 50.f) continue;
-        if (b.sy < -50.f || b.sy > dsz.y + 50.f) continue;
-        dl->AddText({b.sx + 7.f, b.sy - 6.f}, IM_COL32(0,   0,   0,   120), b.name);
-        dl->AddText({b.sx + 6.f, b.sy - 7.f}, IM_COL32(200, 210, 230, 160), b.name);
+    auto* dl = ImGui::GetForegroundDrawList();
+
+    // Planet labels — only the zone's planet
+    if (current_zone) {
+        for (std::size_t i = 0; i < moon_start; ++i) {
+            const auto& b = on_screen[i];
+            if (std::string_view(b.name) != current_zone->planet_name) continue;
+            if (b.sx < -50.f || b.sx > dsz.x + 50.f) continue;
+            if (b.sy < -50.f || b.sy > dsz.y + 50.f) continue;
+            dl->AddText({b.sx + 9.f, b.sy - 7.f}, IM_COL32(0,   0,   0,   160), b.name);
+            dl->AddText({b.sx + 8.f, b.sy - 8.f}, IM_COL32(190, 215, 255, 200), b.name);
+        }
+    }
+
+    // Moon labels — only moons whose parent matches the zone's planet
+    if (current_zone) {
+        for (std::size_t i = moon_start; i < on_screen.size(); ++i) {
+            const auto& b = on_screen[i];
+            if (b.sx < -50.f || b.sx > dsz.x + 50.f) continue;
+            if (b.sy < -50.f || b.sy > dsz.y + 50.f) continue;
+            const char* parent = nullptr;
+            for (const auto& m : MOONS) {
+                if (std::string_view(m.name) == std::string_view(b.name)) {
+                    parent = m.parent;
+                    break;
+                }
+            }
+            if (!parent || std::string_view(parent) != current_zone->planet_name) continue;
+            dl->AddText({b.sx + 7.f, b.sy - 6.f}, IM_COL32(0,   0,   0,   120), b.name);
+            dl->AddText({b.sx + 6.f, b.sy - 7.f}, IM_COL32(200, 210, 230, 160), b.name);
+        }
     }
 
     // Ship indicator — always at scene origin {0,0,0}

@@ -98,6 +98,7 @@ private:
     // Travel system — renderer populates, main.cpp consumes
     TravelRequest m_pending_travel;
     std::string   m_ctx_planet;    // planet identified by last right-click
+    std::string   m_solar_drill;   // empty = solar overview; non-empty = planet system view
 
     // ── helpers ──────────────────────────────────────────────────────────────
     // metres → true scene AU (Standard view), absolute — loses float precision

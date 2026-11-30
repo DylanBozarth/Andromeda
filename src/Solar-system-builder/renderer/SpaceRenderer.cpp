@@ -398,7 +398,9 @@ void SpaceRenderer::renderImGui(double sim_t,
                                 const LightCone& observer)
 {
     // ── Sim time ──────────────────────────────────────────────────────────────
-    ImGui::SetNextWindowPos({10, 10});
+    // Rendered first so we can read its width and use it for centre-panel placement.
+    static float s_clock_w = 230.f;
+    ImGui::SetNextWindowPos({10.f, 10.f});
     ImGui::SetNextWindowBgAlpha(0.65f);
     ImGui::Begin("##clock", nullptr,
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
@@ -411,11 +413,15 @@ void SpaceRenderer::renderImGui(double sim_t,
     ImGui::Separator();
     ImGui::Text("J2000 + %.1f days  (~%d AD)", days, yr);
     ImGui::Text("Sim speed: 24x  (1 h real = 1 d sim)");
+    s_clock_w = ImGui::GetWindowWidth();
     ImGui::End();
 
     // ── Ship status ───────────────────────────────────────────────────────────
-    ImGui::SetNextWindowPos({(float)m_w - 310.f, 10.f});
-    ImGui::SetNextWindowSize({300.f, 0.f});
+    constexpr float SHIP_PANEL_W = 300.f;
+    constexpr float SHIP_PANEL_MARGIN = 10.f;
+    float ship_panel_x = (float)m_w - SHIP_PANEL_W - SHIP_PANEL_MARGIN;
+    ImGui::SetNextWindowPos({ship_panel_x, 10.f});
+    ImGui::SetNextWindowSize({SHIP_PANEL_W, 0.f});
     ImGui::SetNextWindowBgAlpha(0.65f);
     ImGui::Begin("##ship", nullptr,
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
@@ -528,46 +534,63 @@ void SpaceRenderer::renderImGui(double sim_t,
 
     ImGui::End();
 
-    // ── View toggle ───────────────────────────────────────────────────────────
-    {
-        float bar_w = 240.f;
-        ImGui::SetNextWindowPos({(float)m_w * 0.5f - bar_w * 0.5f, 10.f});
-        ImGui::SetNextWindowSize({bar_w, 0.f});
-        ImGui::SetNextWindowBgAlpha(0.70f);
-        ImGui::Begin("##views", nullptr,
-            ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-            ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
-            ImGuiWindowFlags_NoNav);
+    // ── View toggle + Zone indicator (centred, overlap-safe) ──────────────────
+    // Available horizontal band between the two side panels (8 px gap each side).
+    constexpr float GAP = 8.f;
+    float left_bound  = 10.f + s_clock_w + GAP;
+    float right_bound = ship_panel_x - GAP;
+    float band_centre = (left_bound + right_bound) * 0.5f;
 
-        ImGui::TextColored({0.6f, 0.6f, 0.6f, 1.f}, "VIEW");
-        ImGui::SameLine();
+    // Track previous-frame widths so positions are stable after first frame.
+    static float s_views_w = 240.f;
+    static float s_views_h = 36.f;
+    static float s_zone_w  = 200.f;
 
-        bool std_active = (m_view == ViewMode::Standard);
-        if (std_active)
-            ImGui::PushStyleColor(ImGuiCol_Button, {0.15f, 0.55f, 0.25f, 1.f});
-        if (ImGui::Button("Standard"))
-            m_view = ViewMode::Standard;
-        if (std_active)
-            ImGui::PopStyleColor();
+    // Position views bar: centred in band, clamped so it never exits the band.
+    float views_x = std::max(left_bound, band_centre - s_views_w * 0.5f);
+    views_x = std::min(views_x, right_bound - s_views_w);
 
-        ImGui::SameLine();
+    ImGui::SetNextWindowPos({views_x, 10.f});
+    ImGui::SetNextWindowBgAlpha(0.70f);
+    ImGui::Begin("##views", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_NoNav);
 
-        bool sol_active = (m_view == ViewMode::Solar);
-        if (sol_active)
-            ImGui::PushStyleColor(ImGuiCol_Button, {0.15f, 0.45f, 0.65f, 1.f});
-        if (ImGui::Button("Solar System"))
-            m_view = ViewMode::Solar;
-        if (sol_active)
-            ImGui::PopStyleColor();
+    ImGui::TextColored({0.6f, 0.6f, 0.6f, 1.f}, "VIEW");
+    ImGui::SameLine();
 
-        ImGui::End();
-    }
+    bool std_active = (m_view == ViewMode::Standard);
+    if (std_active)
+        ImGui::PushStyleColor(ImGuiCol_Button, {0.15f, 0.55f, 0.25f, 1.f});
+    if (ImGui::Button("Standard"))
+        m_view = ViewMode::Standard;
+    if (std_active)
+        ImGui::PopStyleColor();
 
-    // ── Zone indicator ────────────────────────────────────────────────────────
+    ImGui::SameLine();
+
+    bool sol_active = (m_view == ViewMode::Solar);
+    if (sol_active)
+        ImGui::PushStyleColor(ImGuiCol_Button, {0.15f, 0.45f, 0.65f, 1.f});
+    if (ImGui::Button("Solar System"))
+        m_view = ViewMode::Solar;
+    if (sol_active)
+        ImGui::PopStyleColor();
+
+    s_views_w = ImGui::GetWindowWidth();
+    s_views_h = ImGui::GetWindowHeight();
+    ImGui::End();
+
+    // Zone indicator: centred below the views bar.
+    float zone_x = std::max(left_bound, band_centre - s_zone_w * 0.5f);
+    zone_x = std::min(zone_x, right_bound - s_zone_w);
+    float zone_y = 10.f + s_views_h + 4.f;
+
     auto planet_states = sys.getPlanetStates(sim_t);
     auto zone = findZone(ship.position(), planet_states);
 
-    ImGui::SetNextWindowPos({(float)m_w*0.5f - 100.f, 50.f});
+    ImGui::SetNextWindowPos({zone_x, zone_y});
     ImGui::SetNextWindowBgAlpha(0.60f);
     ImGui::Begin("##zone", nullptr,
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
@@ -579,6 +602,7 @@ void SpaceRenderer::renderImGui(double sim_t,
     } else {
         ImGui::TextColored({0.5f, 0.7f, 1.0f, 1.f}, "Zone: The Void");
     }
+    s_zone_w = ImGui::GetWindowWidth();
     ImGui::End();
 
     if (m_view == ViewMode::Standard)
