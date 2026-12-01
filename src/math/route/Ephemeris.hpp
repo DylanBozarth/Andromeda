@@ -54,10 +54,19 @@ public:
     // A body is "massive" when it has a gravity well worth orbiting.
     bool isMassive(int i) const { return m_bodies[(size_t)i].GM > 1e8 && m_bodies[(size_t)i].soi > 2.0 * m_bodies[(size_t)i].radius; }
 
+    // Collision broad-phase.  Every body (asteroids and small moons
+    // included) stays within a shell of heliocentric distance it can never
+    // leave, padded by its radius; append to `out` each body whose shell
+    // overlaps [r_lo, r_hi].
+    void bodiesInShell(double r_lo, double r_hi, std::vector<int>& out) const;
+    double shellMin(int i) const { return m_shell_lo[(size_t)i]; }
+    double shellMax(int i) const { return m_shell_hi[(size_t)i]; }
+
     static constexpr int SUN = 0;
 
 private:
     Ephemeris();
     std::vector<EphemBody> m_bodies;
     std::vector<int>       m_gravity;
+    std::vector<double>    m_shell_lo, m_shell_hi;
 };

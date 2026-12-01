@@ -97,7 +97,7 @@ private:
     TacticalCamera                  m_tac_cam;
     TacFocus                        m_tac_focus_kind = TacFocus::Ship;
     int                             m_tac_focus_id   = -1;
-    bool                            m_tac_show_truth = true;
+    bool                            m_tac_show_truth = false;   // testing overlay: ground truth
     const std::vector<ShipContact>* m_contacts = nullptr;
     Vec3 tacticalFocusPoint(double sim_t, const SolarSystem& sys,
                             const Spacecraft& ship, const LightCone& observer) const;

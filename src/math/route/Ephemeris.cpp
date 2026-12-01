@@ -38,12 +38,33 @@ Ephemeris::Ephemeris() {
                              EphemBody::Kind::Asteroid });
     }
 
+    // Heliocentric shells (parents precede their moons in the table).
+    m_shell_lo.resize(m_bodies.size());
+    m_shell_hi.resize(m_bodies.size());
+    for (int i = 0; i < count(); ++i) {
+        const auto& b = m_bodies[(size_t)i];
+        if (b.parent < 0) { m_shell_lo[(size_t)i] = 0.0; m_shell_hi[(size_t)i] = b.radius; continue; }
+        double peri = b.el->a * (1.0 - b.el->e), apo = b.el->a * (1.0 + b.el->e);
+        if (b.parent == SUN) {
+            m_shell_lo[(size_t)i] = peri - b.radius;
+            m_shell_hi[(size_t)i] = apo + b.radius;
+        } else {
+            m_shell_lo[(size_t)i] = m_shell_lo[(size_t)b.parent] - apo - b.radius;
+            m_shell_hi[(size_t)i] = m_shell_hi[(size_t)b.parent] + apo + b.radius;
+        }
+    }
+
     for (int i = 0; i < count(); ++i) {
         const auto& b = m_bodies[(size_t)i];
         if (b.kind == EphemBody::Kind::Star || b.kind == EphemBody::Kind::Planet ||
             (b.kind == EphemBody::Kind::Moon && b.GM > 1e11))
             m_gravity.push_back(i);
     }
+}
+
+void Ephemeris::bodiesInShell(double r_lo, double r_hi, std::vector<int>& out) const {
+    for (int i = 0; i < count(); ++i)
+        if (m_shell_hi[(size_t)i] >= r_lo && m_shell_lo[(size_t)i] <= r_hi) out.push_back(i);
 }
 
 int Ephemeris::find(std::string_view name) const {

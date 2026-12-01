@@ -117,18 +117,41 @@ void propagateKepler(const Vec3& r0, const Vec3& v0, double dt, double mu,
         chi = sqmu * dt / r0n;
     }
 
-    for (int it = 0; it < 100; ++it) {
-        double z = alpha * chi * chi;
+    // Kepler's equation in universal form, F(χ) = 0.  F is monotonic in χ
+    // (dF/dχ = r/√μ > 0), so Newton is safeguarded with a bracket: plain
+    // Newton can diverge for near-parabolic orbits (e.g. a torch ship
+    // braking through solar escape speed).
+    auto F = [&](double x, double& dF) {
+        double z = alpha * x * x;
         double C = stumpffC(z), S = stumpffS(z);
-        double Fv = r0n * vr0 / sqmu * chi * chi * C
-                  + (1.0 - alpha * r0n) * chi * chi * chi * S
-                  + r0n * chi - sqmu * dt;
-        double dF = r0n * vr0 / sqmu * chi * (1.0 - alpha * chi * chi * S)
-                  + (1.0 - alpha * r0n) * chi * chi * C + r0n;
-        if (dF == 0.0) break;
-        double step = Fv / dF;
-        chi -= step;
-        if (std::abs(step) < 1e-10 * std::max(1.0, std::abs(chi))) break;
+        dF = r0n * vr0 / sqmu * x * (1.0 - alpha * x * x * S)
+           + (1.0 - alpha * r0n) * x * x * C + r0n;
+        return r0n * vr0 / sqmu * x * x * C
+             + (1.0 - alpha * r0n) * x * x * x * S
+             + r0n * x - sqmu * dt;
+    };
+    double lo, hi, dF;
+    {
+        double probe = (chi != 0.0 && (chi > 0.0) == (dt > 0.0)) ? chi : sqmu * dt / r0n;
+        if (dt > 0.0) {
+            lo = 0.0; hi = probe;
+            for (int k = 0; k < 200 && !(F(hi, dF) > 0.0); ++k) { lo = hi; hi *= 2.0; }
+        } else {
+            hi = 0.0; lo = probe;
+            for (int k = 0; k < 200 && !(F(lo, dF) < 0.0); ++k) { hi = lo; lo *= 2.0; }
+        }
+    }
+    chi = std::clamp(chi, lo, hi);
+    for (int it = 0; it < 200; ++it) {
+        double Fv = F(chi, dF);
+        if (Fv == 0.0) break;
+        if (Fv < 0.0) lo = chi; else hi = chi;
+        double next = chi - Fv / dF;
+        if (!std::isfinite(next) || next <= lo || next >= hi) next = 0.5 * (lo + hi);
+        double step = next - chi;
+        chi = next;
+        if (std::abs(step) < 1e-10 * std::max(1.0, std::abs(chi)) ||
+            hi - lo < 1e-12 * std::max(1.0, std::abs(chi))) break;
     }
 
     double z = alpha * chi * chi;

@@ -2,11 +2,15 @@
 //
 // Planets and moons are blue dots at their *observed* (light-delayed)
 // positions, sized to their real radii with a minimum dot size.  The player's
-// own ship is shown where it is.  Other ships are shown twice:
-//   • last known position — where the light now reaching us left them, with
-//     the track seen before that,
-//   • current true position — ground truth the crew could not actually know
-//     yet (shown for now so light-lag is visible; toggleable).
+// own ship is shown where it is.  Other ships are shown up to three times:
+//   • last known position (triangle) — where the light now reaching us left
+//     them, with the track seen before that,
+//   • predicted position (square) — dead-reckoned from that sighting,
+//     assuming the ship kept coasting on its course; it drifts further from
+//     the sighting as the light-lag grows, and is wrong if the ship has
+//     burned since,
+//   • current true position (circle) — ground truth the crew could not
+//     actually know (testing overlay, off by default).
 
 #include "Solar-system-builder/renderer/SpaceRenderer.hpp"
 #include "Solar-system-builder/data/PlanetaryData.hpp"
@@ -29,6 +33,7 @@ const ImU32 COL_SUN     = IM_COL32(255, 220, 120, 255);
 const ImU32 COL_SELF    = IM_COL32(255,  30, 150, 255);
 const ImU32 COL_SEEN    = IM_COL32(255, 160,  60, 255);
 const ImU32 COL_TRUTH   = IM_COL32(255,  80,  80, 200);
+const ImU32 COL_PRED    = IM_COL32(255, 215, 120, 235);
 const ImU32 COL_LABEL   = IM_COL32(200, 215, 240, 230);
 const ImU32 COL_SHADOW  = IM_COL32(  0,   0,   0, 170);
 
@@ -71,6 +76,10 @@ void triangle(ImDrawList* dl, ImVec2 c, float r, ImU32 col) {
                           { c.x - 0.87f * r, c.y + 0.5f * r }, col);
 }
 
+void square(ImDrawList* dl, ImVec2 c, float r, ImU32 col) {
+    dl->AddRect({ c.x - r, c.y - r }, { c.x + r, c.y + r }, col, 0.f, 0, 1.8f);
+}
+
 void dashedLine(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 col) {
     float dx = b.x - a.x, dy = b.y - a.y, len = std::sqrt(dx * dx + dy * dy);
     if (len < 1.f) return;
@@ -91,7 +100,8 @@ Vec3 SpaceRenderer::tacticalFocusPoint(double sim_t, const SolarSystem& sys,
     switch (m_tac_focus_kind) {
     case TacFocus::Contact:
         if (m_contacts && m_tac_focus_id >= 0 && m_tac_focus_id < (int)m_contacts->size())
-            return (*m_contacts)[(size_t)m_tac_focus_id].observedFrom(ship.position(), sim_t).pos;
+            if (auto seen = (*m_contacts)[(size_t)m_tac_focus_id].observedFrom(ship.position(), sim_t))
+                return seen->pos;
         break;
     case TacFocus::Body:
         if (m_tac_focus_id >= 0) {
@@ -180,25 +190,48 @@ void SpaceRenderer::renderImGuiTactical(double sim_t, const SolarSystem& sys,
     if (m_contacts) {
         for (int ci = 0; ci < (int)m_contacts->size(); ++ci) {
             const ShipContact& c = (*m_contacts)[(size_t)ci];
-            auto seen = c.observedFrom(ship.position(), sim_t);
+            auto seen_opt = c.observedFrom(ship.position(), sim_t);
+            if (!seen_opt) {
+                // No light from it has reached us yet: the crew doesn't know
+                // it's there.  Only the testing overlay may show it.
+                ImVec2 true_px;
+                if (m_tac_show_truth && c.existsAt(sim_t) && project(c.positionAt(sim_t), true_px)) {
+                    dl->AddCircle(true_px, 6.f, COL_TRUTH, 0, 1.5f);
+                    shipLabel(dl, true_px, COL_TRUTH, (c.name() + " (true, now - not yet seen)").c_str());
+                }
+                continue;
+            }
+            const auto& seen = *seen_opt;
 
-            // Track seen so far: the half orbit leading up to the last sighting,
-            // drawn around the parent body as it was then (in the Sun's frame
-            // the parent's own motion would smear it into a straight streak).
-            double P = c.period() > 0.0 ? c.period() : 86400.0;
-            Vec3 parent_then = eph.position(c.parent(), seen.t_emit);
+            // Track seen so far.  In orbit: the half orbit leading up to the
+            // last sighting, drawn around the parent body as it was then (in
+            // the Sun's frame the parent's own motion would smear it into a
+            // straight streak).  In flight: the last half day of its path.
+            const WorldLine& hist = c.history();
             std::vector<ImVec2> trail;
-            for (int k = 48; k >= 0; --k) {
-                double tk = seen.t_emit - 0.5 * P * k / 48.0;
-                ImVec2 px;
-                if (project(parent_then + (c.positionAt(tk) - eph.position(c.parent(), tk)), px))
-                    trail.push_back(px);
+            if (seen.parent >= 0) {
+                double P = hist.periodAt(seen.t_emit) > 0.0 ? hist.periodAt(seen.t_emit) : 86400.0;
+                Vec3 parent_then = eph.position(seen.parent, seen.t_emit);
+                for (int k = 48; k >= 0; --k) {
+                    double tk = seen.t_emit - 0.5 * P * k / 48.0;
+                    if (tk < hist.begin() || hist.parentAt(tk) != seen.parent) continue;
+                    ImVec2 px;
+                    if (project(parent_then + (c.positionAt(tk) - eph.position(seen.parent, tk)), px))
+                        trail.push_back(px);
+                }
+            } else {
+                for (int k = 48; k >= 0; --k) {
+                    double tk = seen.t_emit - 0.5 * 86400.0 * k / 48.0;
+                    if (tk < hist.begin()) continue;
+                    ImVec2 px;
+                    if (project(c.positionAt(tk), px)) trail.push_back(px);
+                }
             }
             if (trail.size() >= 2) dl->AddPolyline(trail.data(), (int)trail.size(), IM_COL32(255, 160, 60, 90), ImDrawFlags_None, 1.2f);
 
             ImVec2 seen_px, true_px;
             bool seen_ok = project(seen.pos, seen_px);
-            bool true_ok = m_tac_show_truth && project(c.positionAt(sim_t), true_px);
+            bool true_ok = m_tac_show_truth && c.existsAt(sim_t) && project(c.positionAt(sim_t), true_px);
             // At this zoom the two may be the same pixel: then one label says it all.
             bool apart = seen_ok && true_ok &&
                          std::hypot(seen_px.x - true_px.x, seen_px.y - true_px.y) > 14.f;
@@ -206,19 +239,42 @@ void SpaceRenderer::renderImGuiTactical(double sim_t, const SolarSystem& sys,
             // The planet is drawn where it's *seen* too; show where it truly
             // is now, so the true ship position has its true reference.
             ImVec2 parent_true_px, parent_seen_px;
-            if (m_tac_show_truth && project(eph.position(c.parent(), sim_t), parent_true_px)) {
-                bool p_apart = !project(observer.observePosition(eph.body(c.parent()).name, sim_t, sys), parent_seen_px) ||
+            int par = seen.parent;
+            if (m_tac_show_truth && par >= 0 && project(eph.position(par, sim_t), parent_true_px)) {
+                bool p_apart = !project(observer.observePosition(eph.body(par).name, sim_t, sys), parent_seen_px) ||
                                std::hypot(parent_true_px.x - parent_seen_px.x, parent_true_px.y - parent_seen_px.y) > 14.f;
                 if (p_apart) {
-                    float r = std::max(3.5f, pixelRadius(eph.position(c.parent(), sim_t), eph.body(c.parent()).radius));
+                    float r = std::max(3.5f, pixelRadius(eph.position(par, sim_t), eph.body(par).radius));
                     dl->AddCircle(parent_true_px, r, IM_COL32(70, 140, 255, 140), 0, 1.5f);
                     label(dl, { parent_true_px.x + r - 3.f, parent_true_px.y },
-                          IM_COL32(120, 160, 230, 170), (std::string(eph.body(c.parent()).name) + " (true, now)").c_str());
+                          IM_COL32(120, 160, 230, 170), (std::string(eph.body(par).name) + " (true, now)").c_str());
                 }
             }
             if (true_ok) {
                 dl->AddCircle(true_px, 6.f, COL_TRUTH, 0, 1.5f);
                 if (apart) shipLabel(dl, true_px, COL_TRUTH, (c.name() + " (true, now)").c_str());
+            }
+
+            // Predicted position: the sighting coasted forward to now along
+            // the course it was on.  Dotted path from the sighting to the
+            // square, which runs further ahead the longer the light-lag.
+            {
+                auto pred = ShipContact::predict(seen, sim_t);
+                ImVec2 pred_px;
+                if (project(pred.pos, pred_px)) {
+                    std::vector<ImVec2> path;
+                    for (int k = 0; k <= 32; ++k) {
+                        double tk = seen.t_emit + (sim_t - seen.t_emit) * k / 32.0;
+                        ImVec2 px;
+                        if (project(ShipContact::predict(seen, tk).pos, px)) path.push_back(px);
+                    }
+                    for (size_t k = 1; k < path.size(); k += 2)
+                        dl->AddLine(path[k - 1], path[k], COL_PRED, 1.2f);
+                    square(dl, pred_px, 5.5f, COL_PRED);
+                    bool pred_apart = !seen_ok || std::hypot(pred_px.x - seen_px.x, pred_px.y - seen_px.y) > 14.f;
+                    if (pred_apart) shipLabel(dl, pred_px, COL_PRED, (c.name() + " (predicted, now)").c_str());
+                    picks.push_back({ pred_px, TacFocus::Contact, ci });
+                }
             }
             if (seen_ok) {
                 triangle(dl, seen_px, 7.f, COL_SEEN);
@@ -280,6 +336,7 @@ void SpaceRenderer::renderImGuiTactical(double sim_t, const SolarSystem& sys,
     if (ImGui::SmallButton("My ship")) { m_tac_focus_kind = TacFocus::Ship; m_tac_focus_id = -1; }
     if (m_contacts)
         for (int ci = 0; ci < (int)m_contacts->size(); ++ci) {
+            if (!(*m_contacts)[(size_t)ci].observedFrom(ship.position(), sim_t)) continue;   // unknown to us
             ImGui::SameLine();
             ImGui::PushID(ci);
             if (ImGui::SmallButton((*m_contacts)[(size_t)ci].name().c_str())) {
@@ -302,21 +359,44 @@ void SpaceRenderer::renderImGuiTactical(double sim_t, const SolarSystem& sys,
     ImGui::Text("  Speed vs Sun %.2f km/s", ship.velocity().length() / 1000.0);
 
     if (m_contacts) {
+        int unseen = 0;
         for (const auto& c : *m_contacts) {
-            auto seen  = c.observedFrom(ship.position(), sim_t);
-            Vec3 truth = c.positionAt(sim_t);
+            auto seen_opt = c.observedFrom(ship.position(), sim_t);
+            if (!seen_opt) { if (c.existsAt(sim_t)) ++unseen; continue; }
+            const auto& seen = *seen_opt;
+            Vec3 truth = c.existsAt(sim_t) ? c.positionAt(sim_t) : seen.pos;
             ImGui::Separator();
             ImGui::TextColored({ 1.f, 0.63f, 0.24f, 1.f }, "%s", c.name().c_str());
             ImGui::SameLine();
-            ImGui::TextDisabled("(%s orbit)", eph.body(c.parent()).name);
+            if (seen.parent >= 0) ImGui::TextDisabled("(%s orbit)", eph.body(seen.parent).name);
+            else                  ImGui::TextDisabled("(in flight, %.0f km/s)", seen.vel.length() / 1000.0);
             ImGui::Text("  Range (last known)  %s", rangeText((seen.pos - ship.position()).length()).c_str());
             ImGui::Text("  Light lag           %s", delayText(seen.delay).c_str());
             ImGui::SameLine();
             ImGui::TextDisabled("(%s)", formatRT(seen.delay).c_str());
             ImGui::Text("  Seen at             %s", formatCalendarDate(seen.t_emit).c_str());
-            ImGui::Text("  Moved since seen    %s", rangeText((truth - seen.pos).length()).c_str());
+            auto pred = ShipContact::predict(seen, sim_t);
+            ImGui::Text("  Range (predicted)   %s", rangeText((pred.pos - ship.position()).length()).c_str());
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Distance between the last known and the true current position.");
+                ImGui::SetTooltip("Dead reckoning: the last sighting carried forward,\n"
+                                  "assuming it kept coasting on the same course.\n"
+                                  "Wrong if it has burned since the light left.");
+            if (m_tac_show_truth && c.existsAt(sim_t)) {
+                ImGui::Text("  Prediction error    %s", rangeText((truth - pred.pos).length()).c_str());
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Distance between the predicted and the true current position.");
+            }
+            if (m_tac_show_truth) {
+                ImGui::Text("  Moved since seen    %s", rangeText((truth - seen.pos).length()).c_str());
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Distance between the last known and the true current position.");
+            }
+        }
+        if (m_tac_show_truth && unseen > 0) {
+            ImGui::Separator();
+            ImGui::TextColored({ 0.35f, 0.75f, 1.f, 1.f }, "%d ship%s out there not seen yet", unseen, unseen == 1 ? "" : "s");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Testing info: their light hasn't reached you.");
         }
     }
     ImGui::End();

@@ -37,6 +37,8 @@ public:
 
     void engage(const RoutePlan& plan, double t_now, const DriveSpec& drive);
     void abort();
+    // The propagator hit a body's surface hard: the route is over.
+    void crashed(const char* body) { if (active()) fail(std::string("Crashed into ") + body); }
 
     // Call once per physics step *before* integrating.
     ThrustCmd update(double t, const Vec3& pos, const Vec3& vel, double mass);

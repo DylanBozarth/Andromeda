@@ -1,45 +1,60 @@
 #pragma once
+#include "ships/WorldLine.hpp"
 #include "math/Vec3.hpp"
+#include <optional>
 #include <string>
 
 // Another ship in the world, as seen by the player.
 //
-// For now NPC ships fly fixed two-body orbits about a body ("on rails"), so
-// their state at any past moment is exact — which is what light-lag needs:
-// the player never sees where a ship IS, only where it WAS when the light
-// now arriving left it.  (Ships that manoeuvre will need a recorded history
-// instead; positionAt() is the only thing that would change.)
+// Its full history lives in a WorldLine (ground truth).  The player never
+// sees where a ship IS, only where it WAS when the light now arriving left
+// it — and nothing at all until the first light from the ship (or from its
+// arrival somewhere) has had time to cross the distance.
 class ShipContact {
 public:
-    // State relative to `parent` (Ephemeris index) at sim time t0.
-    ShipContact(std::string name, int parent, Vec3 r_rel, Vec3 v_rel, double t0);
+    ShipContact(std::string name, WorldLine history)
+        : m_name(std::move(name)), m_history(std::move(history)) {}
 
-    // Circular orbit of the given altitude and inclination (to the ecliptic)
-    // about `parent`, starting at sim time t0.
+    // A circular orbit of the given altitude and inclination (to the ecliptic)
+    // about `parent` (Ephemeris index), phased so it crosses the ascending
+    // node at t_ref.  The ship exists from `since` on (WorldLine::ALWAYS:
+    // it has been there since before the game began).
     static ShipContact circularOrbit(std::string name, int parent, double altitude_m,
-                                     double inclination_rad, double t0);
+                                     double inclination_rad, double t_ref,
+                                     double since = WorldLine::ALWAYS);
 
-    const std::string& name()   const { return m_name; }
-    int                parent() const { return m_parent; }
-    double             period() const;            // s (0 if not a closed orbit)
+    const std::string& name()    const { return m_name; }
+    WorldLine&         history()       { return m_history; }
+    const WorldLine&   history() const { return m_history; }
 
-    // True state (solar frame) at sim time t — "ground truth", not observable.
+    // Ground truth — not observable.  Callers check existsAt() first.
+    bool existsAt(double t)   const { return m_history.existsAt(t); }
     Vec3 positionAt(double t) const;
     Vec3 velocityAt(double t) const;
 
-    // What an observer at `observer` sees at sim time t: the state at the
-    // moment the arriving light left the ship.
+    // What an observer at `observer` sees at sim time t, or nothing when no
+    // light from the ship has reached it yet.
     struct Sighting {
         Vec3   pos;          // last known position (solar frame)
         Vec3   vel;
         double t_emit;       // when that light left the ship
         double delay;        // light travel time, s
+        int    parent;       // body it was orbiting then (-1: in flight)
     };
-    Sighting observedFrom(const Vec3& observer, double t) const;
+    std::optional<Sighting> observedFrom(const Vec3& observer, double t) const;
+
+    // Dead-reckoned guess of where a sighted ship is at time t, using only
+    // the sighting: it is assumed to keep coasting on its current course
+    // under the gravity of whatever dominated where it was seen (so an
+    // orbiting ship keeps orbiting).  Imperfect by design: it can't know
+    // about burns made since the light left.
+    struct Prediction {
+        Vec3 pos;
+        Vec3 vel;
+    };
+    static Prediction predict(const Sighting& seen, double t);
 
 private:
     std::string m_name;
-    int    m_parent;
-    Vec3   m_r0, m_v0;       // relative to parent at m_t0
-    double m_t0;
+    WorldLine   m_history;
 };

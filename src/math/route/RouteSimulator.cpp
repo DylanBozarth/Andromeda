@@ -184,12 +184,14 @@ RouteHazard assessHazard(const RoutePlan& plan, const std::vector<TrajSample>& s
     }
     h.p_debris = 1.0 - std::exp(-expected);
 
-    // 2. Catalogued asteroids: closest approach on ~6-hour segments.
+    // 2. Catalogued asteroids: closest approach on ~6-hour segments, coarser
+    //    on very long flights (at most ~2,000 segments) to keep planning fast.
+    double seg_dt = std::max(6.0 * 3600.0, (t_arrive - t_from) / 2000.0);
     std::vector<const TrajSample*> thin;
     for (const auto& x : s) {
         if (x.t > t_arrive) break;
         if (x.t < t_from) continue;
-        if (thin.empty() || x.t - thin.back()->t >= 6.0 * 3600.0) thin.push_back(&x);
+        if (thin.empty() || x.t - thin.back()->t >= seg_dt) thin.push_back(&x);
     }
     double p_none = 1.0;
     if (thin.size() >= 2) {

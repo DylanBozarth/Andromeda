@@ -4,6 +4,7 @@
 #include "Solar-system-builder/data/MoonData.hpp"
 #include "Solar-system-builder/belts/BeltData.hpp"
 #include "math/Constants.hpp"
+#include "math/route/Ephemeris.hpp"
 #include "imgui.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
@@ -302,6 +303,24 @@ void SpaceRenderer::renderImGuiNavigation(double sim_t,
         return true;
     };
 
+    // Other ships, drawn only where their light says they were: nothing at
+    // all until the first light from them has had time to reach us.
+    const Ephemeris& eph = Ephemeris::instance();
+    auto drawContact = [&](const ShipContact& c, const ShipContact::Sighting& seen,
+                           glm::vec3 scene, bool beside_body) {
+        BodyScreen b;
+        if (!project(scene, 10.f, b)) return;
+        ImVec2 p{ b.sx, b.sy };
+        if (beside_body) { p.x += 12.f; p.y -= 12.f; }    // don't sit on the planet's dot
+        const ImU32 col = IM_COL32(255, 160, 60, 235);
+        float s = 6.f;
+        dl->AddTriangleFilled({ p.x, p.y - s }, { p.x - s * 0.87f, p.y + s * 0.5f },
+                              { p.x + s * 0.87f, p.y + s * 0.5f }, col);
+        std::string txt = c.name() + "  seen " + formatDuration(seen.delay) + " ago";
+        dl->AddText({ p.x + 9.f, p.y - 7.f }, IM_COL32(0, 0, 0, 160), txt.c_str());
+        dl->AddText({ p.x + 8.f, p.y - 8.f }, col, txt.c_str());
+    };
+
     // ── Drill-down dispatch ───────────────────────────────────────────────────
     if (!m_nav_drill.empty()) {
         // ── Asteroid belt drill-down ───────────────────────────────────────────
@@ -392,6 +411,20 @@ void SpaceRenderer::renderImGuiNavigation(double sim_t,
             m_nav_cam.elevation = 80.f;
         }
         ImGui::End();
+
+        // Known ships inside this planet's sphere of influence, placed like
+        // the moons (log-scaled distance from the planet as it was then).
+        if (m_contacts) {
+            int P = eph.find(m_nav_drill);
+            float a_max = systemMaxMoonA(m_nav_drill);
+            for (const auto& c : *m_contacts) {
+                auto seen = c.observedFrom(ship.position(), sim_t);
+                if (!seen || P < 0) continue;
+                Vec3 local = seen->pos - eph.position(P, seen->t_emit);
+                if (local.length() > eph.body(P).soi) continue;
+                drawContact(c, *seen, systemMoonPos((float)local.length(), a_max, local), false);
+            }
+        }
 
         // Collect all bodies in system view for hit detection + labels
         std::vector<BodyScreen> sys_bodies;
@@ -562,6 +595,27 @@ void SpaceRenderer::renderImGuiNavigation(double sim_t,
             m_nav_cam.target   = {0.f, 0.f, 0.f};
             m_nav_cam.distance  = hit_is_belt ? 28.f : 25.f;
             m_nav_cam.elevation = 75.f;
+        }
+    }
+
+    // Known ships.  One orbiting a planet or moon is drawn beside that
+    // planet (itself where it's seen); one in flight at its own position.
+    if (m_contacts) {
+        for (const auto& c : *m_contacts) {
+            auto seen = c.observedFrom(ship.position(), sim_t);
+            if (!seen) continue;
+            int anchor = seen->parent;
+            while (anchor >= 0 && eph.body(anchor).kind == EphemBody::Kind::Moon) anchor = eph.body(anchor).parent;
+            glm::vec3 scene;
+            bool beside = false;
+            if (anchor > 0 && eph.body(anchor).kind == EphemBody::Kind::Planet) {
+                glm::vec3 au = toAU(observer.observePosition(eph.body(anchor).name, sim_t, sys));
+                au.z = 0.f;
+                scene  = solarBodyPos(eph.body(anchor).name, au);
+                beside = scene.x > -900.f;
+            }
+            if (!beside) scene = shipSolarPos(seen->pos, sys, sim_t);
+            drawContact(c, *seen, scene, beside);
         }
     }
 

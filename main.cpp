@@ -7,6 +7,7 @@
 #include "math/route/RouteExecutor.hpp"
 #include "math/route/ShipDynamics.hpp"
 #include "math/route/Ephemeris.hpp"
+#include "math/route/RoutePlanner.hpp"
 #include "ships/ShipContact.hpp"
 #include <cmath>
 #include "Solar-system-builder/renderer/SpaceRenderer.hpp"
@@ -91,11 +92,30 @@ int main() {
     RouteExecutor autopilot;
     renderer.setAutopilot(&autopilot);
 
-    // Other ships.  For now a single NPC in a 10,000 km, 30°-inclined orbit
-    // around Earth; the tactical view shows it light-lagged.
+    // Other ships.  Each has a full history (WorldLine); the player only
+    // ever sees them through light-lag, and not at all until their light
+    // has had time to arrive.
+    const auto& eph = Ephemeris::instance();
     std::vector<ShipContact> contacts;
-    contacts.push_back(ShipContact::circularOrbit("Kestrel", Ephemeris::instance().find("Earth"),
+    //  Kestrel: has always been in a 10,000 km, 30°-inclined Earth orbit.
+    contacts.push_back(ShipContact::circularOrbit("Kestrel", eph.find("Earth"),
                                                   1.0e7, 30.0 * Constants::DEG2RAD, T_JAN2025));
+    //  Corsair: appears in a 100,000 km Neptune orbit one sim day into the
+    //  game.  Neptune is ~4 light-hours out, so from Earth it shows up about
+    //  4 sim hours after that (≈ 1 min 10 s real time after starting).
+    contacts.push_back(ShipContact::circularOrbit("Corsair", eph.find("Neptune"),
+                                                  1.0e8, 10.0 * Constants::DEG2RAD, T_JAN2025,
+                                                  /*since*/ T_JAN2025 + 86400.0));
+    //  Heron: appears in a high Saturn orbit 12 sim hours in (~80 light-
+    //  minutes away: seen ≈ 33 s real time after starting), leaves for
+    //  Jupiter 2 sim hours later on a torch flight.  Its departure, and
+    //  everything after, reaches the player only at the speed of light.
+    const double HERON_SINCE = T_JAN2025 + 12.0 * 3600.0;
+    contacts.push_back(ShipContact::circularOrbit("Heron", eph.find("Saturn"),
+                                                  2.0e6, 0.0, T_JAN2025, HERON_SINCE));
+    const size_t HERON = contacts.size() - 1;
+    RoutePlannerJob heron_job;
+    bool heron_planned = false;
     renderer.setContacts(&contacts);
 
     // Update framebuffer size on resize (renderer needs to track it)
@@ -107,6 +127,18 @@ int main() {
     // integrate from the epoch the ship's initial state was computed for.
     clock.setSimTime(T_JAN2025);
     double last_sim_t = T_JAN2025;
+
+    {   // Heron's flight plan (background thread; it departs 14 sim hours in).
+        RouteRequest req;
+        req.target  = "Jupiter";
+        req.arrival = { ArrivalMode::HighOrbit, false };
+        contacts[HERON].history().state(HERON_SINCE, req.ship_pos, req.ship_vel);
+        req.t_now      = HERON_SINCE;
+        req.ship_mass  = 50000.0;
+        req.drive      = { 4.9e5, 1.0e7, 2.0 * Constants::DEG2RAD, 8000.0 };   // a 1 g torch
+        req.min_lead_s = 2.0 * 3600.0;
+        heron_job.start(req);
+    }
 
     // ── Main loop ─────────────────────────────────────────────────────────────
     while (!glfwWindowShouldClose(win)) {
@@ -136,6 +168,25 @@ int main() {
             now_sim_t = reached;
         }
         last_sim_t = now_sim_t;
+
+        // Heron: once its plan is ready, its history follows the simulated
+        // flight, then the orbit it ends in.  (Only spliced into the future,
+        // so nothing the player may already have seen changes.)
+        if (!heron_planned && heron_job.finished()) {
+            heron_planned = true;
+            const RoutePlan* pick = nullptr;
+            for (const auto& p : heron_job.routes())
+                if (p.sim_ok && p.path.size() >= 2 && p.t_depart > now_sim_t + 600.0 &&
+                    (!pick || p.t_arrive < pick->t_arrive)) pick = &p;
+            if (pick) {
+                WorldLine& h = contacts[HERON].history();
+                h.setSamples(pick->path);
+                const TrajSample& last = pick->path.back();
+                int jup = eph.find("Jupiter");
+                StateVector js = eph.state(jup, last.t);
+                h.setRails(last.t, jup, last.pos - js.position, last.vel - js.velocity, last.t);
+            }
+        }
 
         // Observer is always at the ship (we see the universe from the ship)
         LightCone observer(ship.position());

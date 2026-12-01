@@ -664,10 +664,11 @@ void RouteExecutor::executeNode(double t, const Vec3& pos, const Vec3& vel) {
 
 // ── Torch guidance ────────────────────────────────────────────────────────────
 
-// Re-solve the burn–coast–flip–burn profile from the true state.  "Coasting"
-// here means a full N-body ballistic prediction, so gravity is accounted for;
-// only gravity *during* the burns is approximated, and frequent re-solves
-// absorb that.
+// Re-solve the burn–coast–flip–burn profile from the true state.  The coast
+// is predicted as a two-body conic about whichever body dominates right now
+// (the Sun in cruise, a planet near one).  At torch speeds gravity barely
+// bends the path, and the frequent re-solves absorb what the conic leaves
+// out — far cheaper than an N-body prediction on every re-solve.
 void RouteExecutor::torchSolve(double t, const Vec3& pos, const Vec3& vel) {
     const auto& eph = Ephemeris::instance();
     RouteNode&  arr = m_plan.nodes.back();
@@ -679,20 +680,14 @@ void RouteExecutor::torchSolve(double t, const Vec3& pos, const Vec3& vel) {
     Vec3 vf = Ls.velocity + arr.v_rel;
 
     // Ballistic prediction.  Outside the destination's SOI its own gravity is
-    // left out: the burn will be matching its orbit, not falling into it.
-    std::vector<int> excl;
+    // left out: the burn will be matching its orbit, not falling into it.  A
+    // conic that passes "through" a surface is fine — that is exactly the
+    // miss the burn has to fix.
     bool inside = eph.isMassive(L) && (pos - eph.position(L, t)).length() < eph.body(L).soi;
-    if (!inside && L != m_plan.central) {
-        excl.push_back(L);
-        for (int c : eph.gravitySet()) if (eph.body(c).parent == L) excl.push_back(c);
-    }
-    Vec3 p = pos, v = vel;
-    if (!NBody::propagate(p, v, t, arr.t, excl)) {
-        // The coast would hit something (typically: nearly stopped above the
-        // destination and falling in).  Predict analytically about the body
-        // instead — the conic passes "through" the surface, which is exactly
-        // the miss the burn has to fix.
-        int D = inside ? L : eph.dominantChain(pos, t).back();
+    int  D      = inside ? L : eph.dominantChain(pos, t).back();
+    if (!inside && D == L) D = eph.body(L).parent;
+    Vec3 p, v;
+    {
         StateVector ds = eph.state(D, t), df = eph.state(D, arr.t);
         Vec3 r2, v2;
         OrbitMath::propagateKepler(pos - ds.position, vel - ds.velocity, tgo, eph.body(D).GM, r2, v2);
@@ -717,7 +712,6 @@ void RouteExecutor::torchSolve(double t, const Vec3& pos, const Vec3& vel) {
 
     // Re-solve cadence: often near bodies and near phase changes.
     double tau = INF;
-    int D = eph.dominantChain(pos, t).back();
     if (D != Ephemeris::SUN) {
         double r = (pos - eph.position(D, t)).length();
         tau = std::sqrt(r * r * r / eph.body(D).GM);

@@ -8,6 +8,8 @@
 #include <functional>
 #include <limits>
 #include <chrono>
+#include <future>
+#include <thread>
 
 namespace {
 
@@ -721,8 +723,13 @@ std::vector<RoutePlan> planRoutes(const RouteRequest& req, std::string& error,
 
     std::vector<Cand> finalists;
     double window = P.t_dep_max - P.t_dep_min;
+    // Ballistic options slower than twice a Hohmann transfer are dropped
+    // (bar the most efficient direct one): with a torch drive nobody flies a
+    // century-long gravity-assist tour, and those are the slowest to simulate.
+    double max_tof = 2.0 * P.tH;
     auto add = [&](const Cand& c) {
         if (!c.ok() || !affordable(c.dv)) return;
+        if (!finalists.empty() && c.t_arr - c.t_dep > max_tof) return;
         for (const auto& f : finalists) if (sameRoute(f, c, window)) return;
         finalists.push_back(c);
     };
@@ -788,11 +795,11 @@ std::vector<RoutePlan> planRoutes(const RouteRequest& req, std::string& error,
     report(0.4f);
 
     // ── Fly every finalist through the N-body simulator ──────────────────────
-    std::vector<RoutePlan> plans;
+    // Each candidate flies (and is assessed) independently, so they run in
+    // parallel: the wait is the slowest single route rather than the sum.
     ShipState start{ req.ship_pos, req.ship_vel, req.ship_att, req.ship_mass };
-    for (size_t i = 0; i < to_fly.size(); ++i) {
-        if (cancelled()) return {};
-        RoutePlan plan = std::move(to_fly[i]);
+    std::atomic<int> n_done{0};
+    auto flyOne = [&](RoutePlan plan) {
         SimOutcome sim = simulateRoute(plan, start, P.t0, drive, cancel);
         plan.simulated = true;
         plan.sim_ok    = sim.ok;
@@ -816,9 +823,15 @@ std::vector<RoutePlan> planRoutes(const RouteRequest& req, std::string& error,
             double sp = (x.vel - eph.state(P.C, x.t).velocity).length();
             plan.peak_speed = std::max(plan.peak_speed, sp);
         }
-        plans.push_back(std::move(plan));
-        report(0.4f + 0.6f * (float)(i + 1) / (float)to_fly.size());
-    }
+        report(0.4f + 0.6f * (float)(++n_done) / (float)to_fly.size());
+        return plan;
+    };
+    std::vector<std::future<RoutePlan>> jobs;
+    for (auto& plan : to_fly)
+        jobs.push_back(std::async(std::launch::async, flyOne, std::move(plan)));
+    std::vector<RoutePlan> plans;
+    for (auto& j : jobs) plans.push_back(j.get());
+    if (cancelled()) return {};
 
     // ── Tag Fastest / Most efficient / Safest among routes that flew ─────────
     RoutePlan *eff = nullptr, *fast = nullptr, *safe = nullptr;
