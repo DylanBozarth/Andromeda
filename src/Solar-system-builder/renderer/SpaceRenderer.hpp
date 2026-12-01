@@ -10,11 +10,15 @@
 #include "views/navigation-view/NavigationCamera.hpp"
 #include "views/standard-view/StandardView.hpp"
 #include "views/standard-view/StandardCamera.hpp"
+#include "views/tactical-view/TacticalCamera.hpp"
+#include "ships/ShipContact.hpp"
+#include "math/route/RoutePlanner.hpp"
+#include "math/route/RouteExecutor.hpp"
 #include <glm/glm.hpp>
 #include <vector>
 #include <string>
 
-enum class ViewMode  { Standard, Navigation };
+enum class ViewMode  { Standard, Navigation, Tactical };
 enum class OrbitType { None, LowPrograde, HighPrograde, LowRetrograde, HighRetrograde };
 
 // Issued by SpaceRenderer when the player selects a travel or orbit option.
@@ -63,6 +67,17 @@ public:
         return t;
     }
 
+    // Route API — the route menu (src/UI/RouteMenu.cpp) hands main.cpp a plan
+    // to fly; main.cpp owns the autopilot and lets the renderer read it.
+    bool      hasPendingRoute() const { return m_has_pending_route; }
+    RoutePlan takePendingRoute() { m_has_pending_route = false; return std::move(m_pending_route); }
+    bool      takeAbortRequest() { bool a = m_abort_route; m_abort_route = false; return a; }
+    void      setAutopilot(const RouteExecutor* ap) { m_autopilot = ap; }
+
+    // Other ships the player can see (tactical view, light-lagged).
+    void      setContacts(const std::vector<ShipContact>* c) { m_contacts = c; }
+
+
 private:
     int    m_w = 0, m_h = 0;
     Shader m_bodyShader;
@@ -76,6 +91,18 @@ private:
     StandardCamera m_standard_cam;  // follow/cockpit camera for standard view
     NavigationCamera m_nav_cam;     // orbital camera for navigation overview
     ViewMode m_view = ViewMode::Standard;
+
+    // ── Tactical view (src/views/tactical-view/) ─────────────────────────────
+    enum class TacFocus { Ship, Contact, Body };
+    TacticalCamera                  m_tac_cam;
+    TacFocus                        m_tac_focus_kind = TacFocus::Ship;
+    int                             m_tac_focus_id   = -1;
+    bool                            m_tac_show_truth = true;
+    const std::vector<ShipContact>* m_contacts = nullptr;
+    Vec3 tacticalFocusPoint(double sim_t, const SolarSystem& sys,
+                            const Spacecraft& ship, const LightCone& observer) const;
+    void renderImGuiTactical(double sim_t, const SolarSystem& sys,
+                             const Spacecraft& ship, const LightCone& observer);
 
     // Double-precision rendering origin set at the top of render() each frame.
     // Standard view: set to ship.position() so all scene offsets are computed
@@ -108,6 +135,27 @@ private:
     std::vector<BeltEntry> m_belt_cache;
     std::string            m_ctx_belt;    // asteroid under last right-click (nav overview)
     std::string            m_status_text; // "Low Orbit — Ceres" etc., updated on each command
+
+    // ── Route planning (src/UI/RouteMenu.cpp) ─────────────────────────────────
+    RoutePlannerJob      m_route_job;
+    bool                 m_route_open      = false;
+    std::string          m_route_target;
+    ArrivalSpec          m_route_arrival;
+    int                  m_route_wait      = 3;      // index into the departure-window choices
+    int                  m_route_selected  = -1;     // index into m_route_job.routes()
+    RoutePlan            m_pending_route;
+    bool                 m_has_pending_route = false;
+    bool                 m_abort_route       = false;
+    const RouteExecutor* m_autopilot = nullptr;
+
+    // Open the route menu for a destination and start planning.
+    void openRoutePlanner(const std::string& target, OrbitType ot,
+                          double sim_t, const Spacecraft& ship);
+    void startRoutePlanning(double sim_t, const Spacecraft& ship);
+    // The "Plan route" section of a right-click menu: one item per arrival
+    // type that makes sense for `target`.  Returns true if one was chosen
+    // (the caller should then close its popup).
+    bool routeMenuItems(const std::string& target, double sim_t, const Spacecraft& ship);
 
     // ── occlusion ────────────────────────────────────────────────────────────
     // Sphere occluder for the standard view: populated each frame from the
@@ -231,6 +279,10 @@ private:
                                  const Spacecraft& ship);
     void renderImGuiViewSwitcher(double sim_t, const SolarSystem& sys,
                                   const Spacecraft& ship);
+    void renderImGuiRouteMenu(double sim_t, const SolarSystem& sys,
+                              const Spacecraft& ship);
+    // Route polylines over the navigation view (overview + planet system view).
+    void renderRouteOverlay(double sim_t, const SolarSystem& sys, const glm::mat4& vp);
 
     // Belt rendering — defined in src/views/belts/BeltView.cpp.
     void renderBeltStandard(double sim_t, const SolarSystem& sys,

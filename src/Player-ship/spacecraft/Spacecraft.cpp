@@ -63,12 +63,18 @@ Vec3 Spacecraft::computeAccel(Vec3 pos, Vec3 /*vel*/, const std::vector<BodyStat
 }
 
 void Spacecraft::update(double dt, double sim_time, const SolarSystem& system) {
-    // Fetch body states once at mid-step time for accuracy
-    // (Avoids a full double evaluation; planets barely move over dt)
-    auto bodies = system.getAllStates(sim_time + dt * 0.5);
+    // Body states at each RK4 stage time (start, mid, end).  Freezing them at
+    // mid-step is fine for sub-second steps but not for the 60 s steps the
+    // main loop falls back to: Earth moves ~1,800 km in a minute, enough to
+    // wreck a low parking orbit.
+    auto bodies0 = system.getAllStates(sim_time);
+    auto bodiesM = system.getAllStates(sim_time + dt * 0.5);
+    auto bodies1 = system.getAllStates(sim_time + dt);
 
-    auto deriv = [&](RK4State s, double /*t*/) -> RK4Derivative {
-        return { s.velocity, computeAccel(s.position, s.velocity, bodies) };
+    auto deriv = [&](RK4State s, double t) -> RK4Derivative {
+        const auto& b = (t <= sim_time + dt * 0.25) ? bodies0
+                      : (t <= sim_time + dt * 0.75) ? bodiesM : bodies1;
+        return { s.velocity, computeAccel(s.position, s.velocity, b) };
     };
 
     RK4State state = rk4Step({ m_pos, m_vel }, sim_time, dt, deriv);

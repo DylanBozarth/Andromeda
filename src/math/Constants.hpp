@@ -12,9 +12,12 @@ namespace Constants {
     // J2000 epoch in Unix time (Jan 1 2000, 12:00:00 TT ≈ UTC)
     constexpr double J2000_UNIX = 946728000.0;  // seconds
 
-    // Simulation time scale: 1 real hour = 1 sim day
-    // 1 real second = 24 sim seconds
-    constexpr double SIM_SPEED = 24.0;
+    // Simulation time scale: 1 real minute = 1 sim day (1,440 × real time).
+    // Slow enough to click things: the Moon orbits in ~27 real minutes,
+    // Mercury in ~88, Earth in ~6 hours.  Travel stays quick because the
+    // player ship has a very strong torch drive (see main.cpp), not because
+    // the clock is fast.
+    constexpr double SIM_SPEED = 1440.0;
 
     // Math
     constexpr double PI      = std::numbers::pi;

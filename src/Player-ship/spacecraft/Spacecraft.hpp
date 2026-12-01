@@ -54,6 +54,27 @@ public:
     // Cuts any active thrust.
     void teleport(Vec3 pos, Vec3 vel);
 
+    // Impulsive manoeuvre (autopilot burns): add dv to the velocity at once.
+    // Propellant is not deducted yet — route fuel use is only estimated.
+    void applyImpulse(Vec3 dv) { m_vel += dv; }
+
+    // State written back by the game-time propagator (ShipDynamics), which
+    // replaced update() in the main loop and models thrust, attitude and
+    // propellant itself.
+    void setState(Vec3 pos, Vec3 vel) { m_pos = pos; m_vel = vel; }
+    void setPropellant(double kg)     { m_prop_mass = kg > 0.0 ? kg : 0.0; }
+    void setAttitude(Vec3 dir)        { m_attitude = dir.normalized(); }
+
+    // ── Drive ─────────────────────────────────────────────────────────────
+    void   setMaxThrust(double newtons)   { m_max_thrust = newtons; }
+    void   setTurnRate(double rad_per_s)  { m_turn_rate = rad_per_s; }
+    double isp()         const { return m_isp; }
+    double maxThrust()   const { return m_max_thrust; }
+    double turnRate()    const { return m_turn_rate; }
+    double dryMass()     const { return m_dry_mass; }
+    Vec3   attitude()    const { return m_attitude; }
+    double exhaustVelocity() const { return m_isp * 9.80665; }
+
 private:
     std::string m_name;
     Vec3   m_pos;
@@ -64,6 +85,9 @@ private:
     bool   m_thrusting = false;
     Vec3   m_thrust_dir;         // unit vector
     double m_thrust_N  = 0.0;   // Newtons
+    double m_max_thrust = 0.0;  // N, full-throttle engine thrust
+    double m_turn_rate  = 0.0;  // rad/s attitude slew rate
+    Vec3   m_attitude{1.0, 0.0, 0.0};  // unit vector the engine points along
 
     Vec3 computeGravity(Vec3 pos, const std::vector<BodyState>& bodies) const;
     Vec3 computeAccel(Vec3 pos, Vec3 vel, const std::vector<BodyState>& bodies) const;

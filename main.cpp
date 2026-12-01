@@ -4,6 +4,11 @@
 #include "Solar-system-builder/simulation/SolarSystem.hpp"
 #include "Player-ship/spacecraft/Spacecraft.hpp"
 #include "Player-ship/observation/LightCone.hpp"
+#include "math/route/RouteExecutor.hpp"
+#include "math/route/ShipDynamics.hpp"
+#include "math/route/Ephemeris.hpp"
+#include "ships/ShipContact.hpp"
+#include <cmath>
 #include "Solar-system-builder/renderer/SpaceRenderer.hpp"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
@@ -56,46 +61,79 @@ int main() {
     static constexpr double T_JAN2025 = 788961600.0;
     SimClock clock(T_JAN2025);
 
-    // Pilgrim-1: starts in low Earth orbit, ready for a trans-solar injection
+    // Starts in a high circular Earth orbit (100,000 km from Earth's centre,
+    // ~3.6 sim days ≈ 3.6 real minutes per lap) so Earth drifts slowly around
+    // the ship-centred camera instead of whipping past as from low orbit.
+    constexpr double START_ORBIT_R = 1.0e8;   // m
     StateVector earth_sv = system.getState("Earth", T_JAN2025);
-    Vec3 ship_pos = earth_sv.position + Vec3{ Constants::R_EARTH + 5.0e5, 0.0, 0.0 };
-    Vec3 ship_vel = earth_sv.velocity + Vec3{ 0.0, 7700.0, 0.0 };
+    Vec3 ship_pos = earth_sv.position + Vec3{ START_ORBIT_R, 0.0, 0.0 };
+    Vec3 ship_vel = earth_sv.velocity + Vec3{ 0.0, std::sqrt(Constants::GM_EARTH / START_ORBIT_R), 0.0 };
 
     Spacecraft ship("Unsinkable-2", ship_pos, ship_vel,
                     /*dry_mass*/  8000.0,
                     /*propellant*/42000.0);
-    ship.setIsp(380.0);
+    // Very-soft-SF torch, sized so trips stay short with the slow clock:
+    // 25,000 km/s exhaust (Isp ≈ 2.55 million s), 3 MN (≈ 6 g fully fuelled,
+    // much more nearly dry), 2°/s attitude slew (a flip takes ~90 s).
+    // Total Δv ≈ 46,000 km/s (≈ 15% c).  Burn-flip-burn at full thrust:
+    // Mars ≈ 1.5 real min, Jupiter ≈ 2.5, Neptune ≈ 6.5; peak speeds stay
+    // under ~10% of c, where Newtonian physics is still a fair approximation.
+    ship.setIsp(2.5e7 / 9.80665);
+    ship.setMaxThrust(3.0e6);
+    ship.setTurnRate(2.0 * Constants::DEG2RAD);
+    ship.setAttitude(Vec3{0.0, 1.0, 0.0});   // prograde in its parking orbit
 
     // ── Renderer ──────────────────────────────────────────────────────────────
     SpaceRenderer renderer;
     renderer.init(win, win_w, win_h);
 
+    // Autopilot: flies routes chosen in the navigation view's route planner.
+    RouteExecutor autopilot;
+    renderer.setAutopilot(&autopilot);
+
+    // Other ships.  For now a single NPC in a 10,000 km, 30°-inclined orbit
+    // around Earth; the tactical view shows it light-lagged.
+    std::vector<ShipContact> contacts;
+    contacts.push_back(ShipContact::circularOrbit("Kestrel", Ephemeris::instance().find("Earth"),
+                                                  1.0e7, 30.0 * Constants::DEG2RAD, T_JAN2025));
+    renderer.setContacts(&contacts);
+
     // Update framebuffer size on resize (renderer needs to track it)
     glfwSetWindowUserPointer(win, &renderer);
     // Note: scroll callback is registered inside SpaceRenderer::init().
 
-    double last_sim_t = clock.simTime();
+    // Start the clock now that setup is done (window/texture loading takes a
+    // few real seconds, which is months of sim time at full speed), and
+    // integrate from the epoch the ship's initial state was computed for.
+    clock.setSimTime(T_JAN2025);
+    double last_sim_t = T_JAN2025;
 
     // ── Main loop ─────────────────────────────────────────────────────────────
     while (!glfwWindowShouldClose(win)) {
         glfwPollEvents();
 
-        // Advance simulation
+        // Advance simulation.  At SIM_SPEED a frame spans about a sim minute;
+        // ShipDynamics integrates in flight and rides parking orbits
+        // analytically, stopping at every autopilot event.
         double now_sim_t = clock.simTime();
-        double dt = now_sim_t - last_sim_t;
-        // Guard against spiral-of-death if the frame hangs
-        dt = std::min(dt, 86400.0 * 7.0);  // cap at 7 sim-days per frame
-
-        if (dt > 0.0) {
-            // Use coarser steps in the void (ship far from any planet) and
-            // finer steps inside a planetary zone (handled inside Spacecraft).
-            // For now we use a fixed 60-s step and let the simulation
-            // accumulate sub-steps internally.
-            double step = 60.0;
-            for (double elapsed = 0.0; elapsed < dt; elapsed += step) {
-                double s = std::min(step, dt - elapsed);
-                ship.update(s, last_sim_t + elapsed, system);
+        // Never try to simulate more than 60 sim-days in one frame (≈ 3 real s).
+        double target = std::min(now_sim_t, last_sim_t + 60.0 * 86400.0);
+        DriveSpec drive{ ship.maxThrust(), ship.exhaustVelocity(), ship.turnRate(), ship.dryMass() };
+        if (target > last_sim_t) {
+            ShipState st{ ship.position(), ship.velocity(), ship.attitude(), ship.totalMass() };
+            double reached = last_sim_t;
+            for (int k = 0; k < 4 && reached < target; ++k) {   // pauses when the autopilot finishes
+                double r = ShipDynamics::advance(st, reached, target, &autopilot, drive);
+                if (r <= reached) break;
+                reached = r;
             }
+            ship.setState(st.pos, st.vel);
+            ship.setAttitude(st.att);
+            ship.setPropellant(st.mass - ship.dryMass());
+            // Couldn't keep up (hitch or very heavy frame): slow the game
+            // down rather than skip sim time the ship never flew through.
+            if (reached < now_sim_t - 1.0) clock.setSimTime(reached);
+            now_sim_t = reached;
         }
         last_sim_t = now_sim_t;
 
@@ -105,8 +143,15 @@ int main() {
         // Handle keyboard + mouse input
         renderer.processInput(win, ship);
 
-        // ── Travel commands from the solar map ────────────────────────────────
+        // ── Route commands from the route planner ─────────────────────────────
+        if (renderer.takeAbortRequest()) autopilot.abort();
+        if (renderer.hasPendingRoute())
+            autopilot.engage(renderer.takePendingRoute(), now_sim_t,
+                             { ship.maxThrust(), ship.exhaustVelocity(), ship.turnRate(), ship.dryMass() });
+
+        // ── Travel commands from the solar map (debug teleport) ───────────────
         if (renderer.hasPendingTravel()) {
+            autopilot.abort();
             TravelRequest tr = renderer.takePendingTravel();
             if (tr.active) {
                 if (tr.orbit_type != OrbitType::None) {

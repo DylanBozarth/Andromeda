@@ -18,7 +18,7 @@
 // Preserves the full 3D direction (inclination maps to scene Y) so moons
 // are not forced onto a flat plane.
 // sim frame: X/Y ecliptic plane, Z ecliptic north → scene: X right, Y up, Z forward
-static glm::vec3 systemMoonPos(float a_moon_m, float a_max_m, Vec3 moon_local)
+glm::vec3 systemMoonPos(float a_moon_m, float a_max_m, Vec3 moon_local)
 {
     float a_ref  = a_max_m * 0.008f;
     float denom  = std::log(1.f + a_max_m / a_ref);
@@ -33,6 +33,15 @@ static glm::vec3 systemMoonPos(float a_moon_m, float a_max_m, Vec3 moon_local)
         illust * (float)(moon_local.z / len),   // ecliptic Z (north) → scene Y
         illust * (float)(moon_local.y / len)    // ecliptic Y → scene Z
     };
+}
+
+float systemMaxMoonA(std::string_view planet)
+{
+    float a_max_m = 1.f;
+    for (const auto& m : MOONS)
+        if (std::string_view(m.parent) == planet)
+            a_max_m = std::max(a_max_m, (float)m.elements.a);
+    return a_max_m;
 }
 
 // Visual radius for a moon body in system-view scene units.
@@ -138,10 +147,7 @@ void SpaceRenderer::renderNavigationScene(double sim_t,
 
         // ── Planet system drill-down scene ────────────────────────────────────
         // Find the largest semi-major axis for log-scale compression
-        float a_max_m = 1.f;
-        for (const auto& m : MOONS)
-            if (std::string_view(m.parent) == m_nav_drill)
-                a_max_m = std::max(a_max_m, (float)m.elements.a);
+        float a_max_m = systemMaxMoonA(m_nav_drill);
 
         // Planet sphere at scene origin
         for (const auto& vis : BODY_VISUALS) {
@@ -279,6 +285,9 @@ void SpaceRenderer::renderImGuiNavigation(double sim_t,
     ImVec2    dsz    = ImGui::GetIO().DisplaySize;
     auto*     dl     = ImGui::GetForegroundDrawList();
 
+    // Planned / active routes drawn under the labels and menus.
+    renderRouteOverlay(sim_t, sys, vp);
+
     struct BodyScreen { const char* name; float sx, sy, screen_r; };
 
     // Helper: project a scene-space point, returning false if behind camera or off screen
@@ -358,23 +367,7 @@ void SpaceRenderer::renderImGuiNavigation(double sim_t,
 
             if (ImGui::BeginPopup("##belt_drill_ctx")) {
                 ImGui::TextColored({0.9f, 0.75f, 0.5f, 1.f}, "%s", m_ctx_belt.c_str());
-                ImGui::Separator();
-                auto issue = [&](OrbitType ot) {
-                    try {
-                        Vec3 dest = sys.getPosition(m_ctx_belt, sim_t);
-                        m_pending_travel = { m_ctx_belt, dest,
-                            ship.position(), ship.velocity(),
-                            sim_t, 0.0, ot, true };
-                        m_status_text = makeStatusText(m_ctx_belt, ot);
-                    } catch (...) {}
-                    ImGui::CloseCurrentPopup();
-                };
-                if (ImGui::MenuItem("Travel to"))               issue(OrbitType::None);
-                if (ImGui::MenuItem("Low Orbit"))               issue(OrbitType::LowPrograde);
-                if (ImGui::MenuItem("High Orbit"))              issue(OrbitType::HighPrograde);
-                ImGui::Separator();
-                if (ImGui::MenuItem("Low Orbit  (Retrograde)")) issue(OrbitType::LowRetrograde);
-                if (ImGui::MenuItem("High Orbit (Retrograde)")) issue(OrbitType::HighRetrograde);
+                if (routeMenuItems(m_ctx_belt, sim_t, ship)) ImGui::CloseCurrentPopup();
                 ImGui::EndPopup();
             }
 
@@ -455,23 +448,7 @@ void SpaceRenderer::renderImGuiNavigation(double sim_t,
 
         if (ImGui::BeginPopup("##solar_ctx")) {
             ImGui::TextColored({0.3f, 1.f, 0.5f, 1.f}, "%s", m_ctx_planet.c_str());
-            ImGui::Separator();
-            auto issue = [&](OrbitType ot) {
-                try {
-                    Vec3 dest = sys.getPosition(m_ctx_planet, sim_t);
-                    m_pending_travel = { m_ctx_planet, dest,
-                        ship.position(), ship.velocity(),
-                        sim_t, 0.0, ot, true };
-                    m_status_text = makeStatusText(m_ctx_planet, ot);
-                } catch (...) {}
-                ImGui::CloseCurrentPopup();
-            };
-            if (ImGui::MenuItem("Travel to"))               issue(OrbitType::None);
-            if (ImGui::MenuItem("Low Orbit"))               issue(OrbitType::LowPrograde);
-            if (ImGui::MenuItem("High Orbit"))              issue(OrbitType::HighPrograde);
-            ImGui::Separator();
-            if (ImGui::MenuItem("Low Orbit  (Retrograde)")) issue(OrbitType::LowRetrograde);
-            if (ImGui::MenuItem("High Orbit (Retrograde)")) issue(OrbitType::HighRetrograde);
+            if (routeMenuItems(m_ctx_planet, sim_t, ship)) ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
 
@@ -627,6 +604,7 @@ void SpaceRenderer::renderImGuiNavigation(double sim_t,
                 m_nav_cam.elevation = 75.f;
                 ImGui::CloseCurrentPopup();
             }
+            if (routeMenuItems(m_ctx_planet, sim_t, ship)) ImGui::CloseCurrentPopup();
         } else {
             ImGui::TextColored({0.6f, 0.6f, 0.6f, 1.f}, "Open system...");
             ImGui::Separator();
@@ -645,23 +623,7 @@ void SpaceRenderer::renderImGuiNavigation(double sim_t,
 
     if (ImGui::BeginPopup("##belt_ctx")) {
         ImGui::TextColored({0.9f, 0.75f, 0.5f, 1.f}, "%s", m_ctx_belt.c_str());
-        ImGui::Separator();
-        auto issue_belt = [&](OrbitType ot) {
-            try {
-                Vec3 dest = sys.getPosition(m_ctx_belt, sim_t);
-                m_pending_travel = { m_ctx_belt, dest,
-                    ship.position(), ship.velocity(),
-                    sim_t, 0.0, ot, true };
-                m_status_text = makeStatusText(m_ctx_belt, ot);
-            } catch (...) {}
-            ImGui::CloseCurrentPopup();
-        };
-        if (ImGui::MenuItem("Travel to"))               issue_belt(OrbitType::None);
-        if (ImGui::MenuItem("Low Orbit"))               issue_belt(OrbitType::LowPrograde);
-        if (ImGui::MenuItem("High Orbit"))              issue_belt(OrbitType::HighPrograde);
-        ImGui::Separator();
-        if (ImGui::MenuItem("Low Orbit  (Retrograde)")) issue_belt(OrbitType::LowRetrograde);
-        if (ImGui::MenuItem("High Orbit (Retrograde)")) issue_belt(OrbitType::HighRetrograde);
+        if (routeMenuItems(m_ctx_belt, sim_t, ship)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 }

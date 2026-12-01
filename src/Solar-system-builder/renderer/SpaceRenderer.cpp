@@ -116,8 +116,11 @@ void SpaceRenderer::init(GLFWwindow* win, int width, int height) {
     glfwSetWindowUserPointer(win, this);
     glfwSetScrollCallback(win, [](GLFWwindow* w, double /*xoff*/, double yoff) {
         auto* r = static_cast<SpaceRenderer*>(glfwGetWindowUserPointer(w));
+        if (ImGui::GetCurrentContext() && ImGui::GetIO().WantCaptureMouse) return;
         if (r->m_view == ViewMode::Standard)
             r->m_standard_cam.handleScroll((float)yoff);
+        else if (r->m_view == ViewMode::Tactical)
+            r->m_tac_cam.handleScroll((float)yoff);
         else
             r->m_nav_cam.handleScroll((float)yoff);
     });
@@ -192,6 +195,8 @@ void SpaceRenderer::processInput(GLFWwindow* win, const Spacecraft& /*ship*/) {
         glm::dvec2 delta = mouse - m_lastMouse;
         if (m_view == ViewMode::Standard)
             m_standard_cam.handleMouse((float)delta.x, (float)delta.y);
+        else if (m_view == ViewMode::Tactical)
+            m_tac_cam.handleMouse((float)delta.x, (float)delta.y);
         else
             m_nav_cam.handleMouse((float)delta.x, (float)delta.y);
     }
@@ -337,6 +342,19 @@ void SpaceRenderer::render(double sim_t,
     m_standard_cam.target = {0.f, 0.f, 0.f};
 
     glViewport(0, 0, m_w, m_h);
+    if (m_view == ViewMode::Tactical) {
+        // Tactical view is drawn entirely as a to-scale overlay (dots and
+        // symbols), so there's no 3D scene pass.
+        glClearColor(0.01f, 0.02f, 0.05f, 1.f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+        renderImGui(sim_t, sys, ship, observer);
+        ImGui::Render();
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        return;
+    }
     if (m_view == ViewMode::Navigation)
         glClearColor(0.f, 0.02f, 0.07f, 1.f);
     else
@@ -389,10 +407,13 @@ void SpaceRenderer::renderImGui(double sim_t,
     renderImGuiShipStatus(sim_t, sys, ship, observer);
     renderImGuiHelp();
     renderImGuiFlashTester(sim_t, sys, ship);
+    renderImGuiRouteMenu(sim_t, sys, ship);
     renderImGuiViewSwitcher(sim_t, sys, ship);
 
     if (m_view == ViewMode::Standard)
         renderImGuiStandard(sim_t, sys, ship, observer);
     else if (m_view == ViewMode::Navigation)
         renderImGuiNavigation(sim_t, sys, ship, observer);
+    else if (m_view == ViewMode::Tactical)
+        renderImGuiTactical(sim_t, sys, ship, observer);
 }

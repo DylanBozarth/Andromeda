@@ -50,6 +50,16 @@ void SpaceRenderer::renderImGuiViewSwitcher(double sim_t,
     if (nav_active)
         ImGui::PopStyleColor();
 
+    ImGui::SameLine();
+
+    bool tac_active = (m_view == ViewMode::Tactical);
+    if (tac_active)
+        ImGui::PushStyleColor(ImGuiCol_Button, {0.55f, 0.30f, 0.12f, 1.f});
+    if (ImGui::Button("Tactical View"))
+        m_view = ViewMode::Tactical;
+    if (tac_active)
+        ImGui::PopStyleColor();
+
     s_views_w = ImGui::GetWindowWidth();
     s_views_h = ImGui::GetWindowHeight();
     ImGui::End();

@@ -76,7 +76,10 @@ target_compile_definitions(andromeda PRIVATE
     ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets"
 )
 
-target_link_libraries(andromeda PRIVATE glfw glm::glm)
+# Route planning runs on a background thread
+find_package(Threads REQUIRED)
+
+target_link_libraries(andromeda PRIVATE glfw glm::glm Threads::Threads)
 
 # macOS: use system OpenGL framework directly (no GLAD needed)
 if(APPLE)

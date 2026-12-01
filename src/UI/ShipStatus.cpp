@@ -28,6 +28,12 @@ void SpaceRenderer::renderImGuiShipStatus(double sim_t,
 
     double spd_vs_earth = ship.speedRelativeTo("Earth", sim_t, sys);
     ImGui::Text("Speed vs Earth:   %.2f km/s", spd_vs_earth / 1000.0);
+    double spd_vs_sun = ship.velocity().length();
+    ImGui::Text("Speed vs Sun:     %.1f km/s (%.3f%% c)", spd_vs_sun / 1000.0,
+                100.0 * spd_vs_sun / Constants::C);
+    ImGui::Text("Engine:           %s",
+                (m_autopilot && m_autopilot->phase() == RouteExecutor::Phase::Cruise)
+                    ? m_autopilot->maneuverText() : "Idle");
     ImGui::Text("Propellant:       %.0f kg",   ship.propellantMass());
 
     ImGui::Spacing();

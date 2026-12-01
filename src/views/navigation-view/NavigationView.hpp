@@ -3,6 +3,7 @@
 #include "math/Vec3.hpp"
 #include "Solar-system-builder/simulation/SolarSystem.hpp"
 #include <array>
+#include <string_view>
 
 // Illustrative layout used by the solar map — angles are real,
 // distances are compressed so all planets fit in a readable disc.
@@ -23,6 +24,11 @@ inline constexpr std::array<IllustData, 9> SOLAR_ILLUST = {{
 // Maps a body's true AU position to its illustrative solar-view scene position.
 // Preserves the real ecliptic angle; compresses radial distance via SOLAR_ILLUST.
 glm::vec3 solarBodyPos(const char* name, glm::vec3 au_pos);
+
+// Planet system (drill-down) view mapping, shared with the route overlay.
+// a_max_m is the largest moon semi-major axis of that planet (systemMaxMoonA).
+glm::vec3 systemMoonPos(float a_moon_m, float a_max_m, Vec3 moon_local);
+float     systemMaxMoonA(std::string_view planet);
 
 // Maps the ship's real position to illustrative solar-view space by interpolating
 // between planet breakpoints so the ship marker stays correctly relative to planets.
