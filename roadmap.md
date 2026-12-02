@@ -1,12 +1,3 @@
-> improve camera
-
-> realistic scale 
-
-> Check other planets and add moons
-
-> Separate solar system generator and game/server logic
-
-
 
 
 Small to-dos
@@ -22,5 +13,6 @@ You can zoom inside planets
 
 
 
-Current stage: Moons and instant travel ship. 
-Next stage, orbital mechanics + temperture and radiation. 
+Current stage
+orbital mechanics and course plotting. 
+Next: NPC interactions. Bases on planets 

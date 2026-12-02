@@ -249,7 +249,8 @@ private:
                   GLuint tex_id, float tex_offset_u = 0.f);
 
     void renderImGui(double sim_t, const SolarSystem& sys,
-                     const Spacecraft& ship, const LightCone& observer);
+                     const Spacecraft& ship, const LightCone& observer,
+                     double now);
 
     // View-specific scene rendering — defined in src/views/navigation-view/ and
     // src/views/standard-view/ respectively.
@@ -268,7 +269,8 @@ private:
                                const Spacecraft& ship, const LightCone& observer);
 
     void renderImGuiStandard(double sim_t, const SolarSystem& sys,
-                              const Spacecraft& ship, const LightCone& observer);
+                              const Spacecraft& ship, const LightCone& observer,
+                              double now);
 
     // UI panels — defined in src/UI/
     void renderImGuiClock(double sim_t);

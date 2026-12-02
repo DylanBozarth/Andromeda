@@ -1,0 +1,192 @@
+# AI_PROJECT_CONTEXT
+
+> Generated for AI session context. Read this at the start of any new session to restore working knowledge of the project.
+
+---
+
+## What This Is
+
+**Andromeda** is a desktop space 4X strategy game. You command a single ship through a solar system filled with competing factions. Mine resources, trade, fight, or build your own faction.
+
+- **Current state:** Single-player desktop proof of concept (native C++).
+- **Long-term vision:** Persistent multiplayer universe where actions respect light-speed delays (e.g., fire a torpedo → 35 min travel → 35 min confirmation). "EVE Online for people with jobs."
+- **Design philosophy:** Long-term strategic decision-making. Not busywork. Accommodates players across time zones without rewarding those with the most free time.
+- **License:** MIT.
+- **Discord:** https://discord.gg/JQfTFY3MDb
+- **Name is still subject to change** (alternate: SolarSail).
+
+> ⚠️ The project has changed scope several times. Some code and documentation may be outdated. Always check Git history before relying on older code.
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+|---|---|
+| Language | C++20 |
+| Build | CMake 3.20+ (`mkdir -p build && cd build && cmake .. && make -j`) |
+| Run | `./build/andromeda` |
+| Windowing | GLFW 3.4 |
+| Graphics | OpenGL 3.3 Core (macOS: system OpenGL framework; Linux: GL) |
+| Math | GLM 1.0.1 |
+| UI | Dear ImGui 1.91.1 (backends: GLFW + OpenGL3) |
+| Textures | stb_image |
+| Threading | pthreads (background route planning) |
+| Pre-commit | Husky (likely JS-era leftovers; verify) |
+
+All dependencies are fetched via CMake `FetchContent` — no system packages required beyond a C++ compiler and CMake.
+
+---
+
+## Codebase Structure
+
+```
+├── main.cpp                  # Entry point: GLFW setup, sim loop, rendering
+├── CMakeLists.txt            # Build config, FetchContent deps
+├── moons.json                # ~2000 lines of moon data (parent, temp, terrain, atmosphere, orbit)
+├── assets/                   # Textures: planets, moons, Earth, asteroids, backgrounds, UI icons
+└── src/
+    ├── Solar-system-builder/ # Core solar system simulation & rendering
+    │   ├── simulation/       # SimClock.hpp, SolarSystem.cpp/.hpp
+    │   ├── renderer/         # GL.hpp, Mesh, Shader, SpaceRenderer, Colors, stb_impl
+    │   ├── belts/            # Asteroid belt definitions
+    │   ├── data/             # Planet body data
+    │   └── physics/          # Physics calculations
+    │
+    ├── math/                 # All math & routing
+    │   ├── route/            # Ephemeris, NBody, OrbitMath, RouteExecutor, RoutePlanner,
+    │   │                     # RouteSimulator, RouteTypes, ShipDynamics
+    │   ├── distance-logic/   # Distance calculations
+    │   ├── Constants.hpp     # Physical constants (GM_EARTH, DEG2RAD, etc.)
+    │   └── Vec3.hpp          # 3D vector type
+    │
+    ├── Player-ship/          # Player spacecraft systems
+    │   ├── spacecraft/       # Spacecraft.cpp/.hpp, Integrator.hpp
+    │   ├── observation/      # LightCone (light-speed delayed observation)
+    │   └── zones/            # Zone-based logic
+    │
+    ├── ships/                # NPC ship contacts
+    │   ├── ShipContact.cpp/.hpp  # NPC ship wrapper with world-line
+    │   └── WorldLine.cpp/.hpp    # Full trajectory history
+    │
+    ├── views/                # Camera/view modes
+    │   ├── navigation-view/  # Route planning view
+    │   ├── ship-view/        # Ship-focused view
+    │   ├── standard-view/    # Default camera
+    │   └── tactical-view/    # Combat/tactical view
+    │
+    ├── UI/                   # Dear ImGui components
+    │   ├── RouteMenu.cpp     # Route planning UI
+    │   ├── ShipStatus.cpp    # Ship stats display
+    │   ├── SimClock.cpp      # Sim time controls
+    │   ├── ViewSwitcher.cpp  # View mode switching
+    │   ├── HelpHint.cpp      # Contextual help
+    │   └── FlashTester.cpp   # Debug/test UI
+    │
+    └── npcs/                 # Currently empty — future NPC AI
+```
+
+---
+
+## Key Systems
+
+### Simulation Loop (`main.cpp`)
+- GLFW window (1600×900, vsync, 4× MSAA)
+- `SimClock` decouples sim time from real time; auto-slows if frame can't keep up
+- Max 60 sim-days per frame to prevent skipping
+- `ShipDynamics::advance()` integrates ship state with autopilot events
+- `LightCone` observer at ship position enforces light-speed delays on NPC visibility
+
+### Ship Physics
+- Player ship: "Unsinkable-2" — 8000 kg dry + 42,000 kg propellant
+- Super-fast torch: 25,000 km/s exhaust (Isp ~2.55M s), 3 MN thrust (~6g fully fuelled)
+- Turn rate: 2°/s (~90s for a full flip)
+- Total Δv ~46,000 km/s (~15% c)
+- Trip times (at 144× sim speed): Mars ~15 min, Jupiter ~25 min, Neptune ~35 min (real time)
+- Started in high circular Earth orbit (100,000 km from Earth centre)
+
+### NPC Ships (ShipContact + WorldLine)
+- **Kestrel:** Permanent 10,000 km, 30° inclined Earth orbit
+- **Corsair:** Appears in 100,000 km Neptune orbit 1 sim-day in (~4 light-hours away)
+- **Heron:** High Saturn orbit, departs for Jupiter on torch flight; route planned on background thread
+- Each has a full `WorldLine` history; player only sees them through light-lag
+
+### Route Planning
+- `RoutePlanner` runs on a background thread (`RoutePlannerJob`)
+- Burn-flip-burn trajectories with `RouteSimulator`
+- `RouteExecutor` (autopilot) engages selected routes
+- `Ephemeris::instance()` provides body positions over time
+
+### Travel System
+- **Orbit insertion:** Circular orbit (low/high, prograde/retrograde) around target body
+- **Instant travel:** Debug teleport to proximity of target
+- **Timed travel:** Placeholder, currently falls back to instant
+
+### Rendering
+- `SpaceRenderer` handles 3D scene + ImGui overlay
+- Planets, moons, asteroid belts, rings, clouds
+- Textures loaded via stb_image from `assets/`
+- Framebuffer resize handling
+
+---
+
+## Current Stage & Roadmap
+
+### Done (checked off in roadmap.md)
+- Camera improvements
+- Realistic scale
+- Dialog box reliability on planets
+- Moons orbiting at correct positions (not halos)
+
+### Current Stage
+Moons and instant travel ship.
+
+### Next Stage
+Orbital mechanics polish + temperature and radiation systems.
+
+### Known Bugs
+- Planets have visible seams
+- Can zoom inside planets
+
+### Long-Term Goals (in rough priority order)
+1. **NPC AI** — the `npcs/` folder is empty; AI behavior is the next major content gap. We need to have bases on different planets that interact with each other. Consume and generate supplies, and operate autonomous of the player. 
+2. **Environmental hazards** — temperature extremes, radiation belts, asteroid fields. There should be hazards to flying around through space
+3. **Resource economy** — mining, trading, scarcity. The world should be persistent and the economy should feel realistic. 
+4. Combat should include light-lag, involve guessing where the enemy ship is, and be similar to submarine warfare. 
+
+---
+
+## Gotchas & Conventions
+
+- **Scope drift:** The project was originally browser-based. The README was cleaned up, but `.eslintrc.json`, `.prettierrc`, and `.husky/` may be JS-era leftovers.
+- **`moons.json`** is ~2000 lines of hand-curated moon data. Do not regenerate without review.
+- **`imgui.ini`** is committed — tracks window layout. Expect it to change with UI changes.
+- **`ASSETS_DIR`** is a compile-time define pointing to the repo's `assets/` folder. Textures load from there regardless of working directory.
+- **Background threads** are used for route planning. Be careful with shared state.
+- **Newtonian physics** is used (not relativistic), which is fine since peak speeds stay under ~10% c.
+- **File naming:** Mix of kebab-case folders (`Solar-system-builder`, `Player-ship`) and PascalCase files (`SpaceRenderer.cpp`). Follow existing conventions in each directory.
+
+---
+
+## Build & Run
+
+```bash
+# Build
+mkdir -p build && cd build
+cmake ..
+make -j
+
+# Run
+./andromeda
+```
+
+Binary lands at `build/andromeda`.
+
+---
+
+*Last updated: 2026-12-02. Update this file when major architecture or goal changes occur.*
+
+### Changes on 2026-12-02
+- **SIM_SPEED reduced from 1440 to 144** — orbital motion is now watchable (Earth orbit ~36 min per lap) while ship travel remains fast (Mars ~15 min)
+- **Sun visual radius doubled** (0.00465 → 0.0093 AU) for better visual presence at close range (Mercury orbit)
+- **Standard camera FOV widened** from 45° to 70° for better situational awareness

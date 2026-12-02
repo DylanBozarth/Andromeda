@@ -131,10 +131,11 @@ void SpaceRenderer::renderStandardScene(double sim_t,
 void SpaceRenderer::renderImGuiStandard(double sim_t,
                                          const SolarSystem& sys,
                                          const Spacecraft& ship,
-                                         const LightCone& observer)
+                                         const LightCone& observer,
+                                         double now)
 {
     float    aspect = (m_h > 0) ? (float)m_w / (float)m_h : 1.f;
-    glm::mat4 vp   = m_standard_cam.projMatrix(aspect) * m_standard_cam.viewMatrix();
+    glm::mat4 vp   = m_standard_cam.projMatrix(aspect) * m_standard_cam.viewMatrix(now);
     ImVec2   dsz   = ImGui::GetIO().DisplaySize;
 
     struct BodyScreen { const char* name; float sx, sy, screen_r; };
@@ -146,7 +147,7 @@ void SpaceRenderer::renderImGuiStandard(double sim_t,
             Vec3 rp = observer.observePosition(vis.name, sim_t, sys);
             glm::vec3 au = toAU_rel(rp, m_scene_origin);
             if (max_dist_au > 0.f && glm::length(au) > max_dist_au) return false;
-            if (cull_occ && occludedBy(m_standard_cam.position(), au, m_std_occluders))
+            if (cull_occ && occludedBy(m_standard_cam.position(now), au, m_std_occluders))
                 return false;
             glm::vec4 clip = vp * glm::vec4(au, 1.f);
             if (clip.w <= 0.f) return false;

@@ -711,20 +711,23 @@ void RouteExecutor::torchSolve(double t, const Vec3& pos, const Vec3& vel) {
     if (!ok && m_tph != Torch::Decel && !inside && tgo > 0.2 * total) arr.t += 0.05 * tgo;
 
     // Re-solve cadence: often near bodies and near phase changes.
+    // Scale by SIM_SPEED / 1440 so the cadence stays proportional to
+    // orbital motion regardless of the chosen clock speed.
+    double speed_scale = Constants::SIM_SPEED / 1440.0;
     double tau = INF;
     if (D != Ephemeris::SUN) {
         double r = (pos - eph.position(D, t)).length();
         tau = std::sqrt(r * r * r / eph.body(D).GM);
     }
     double flip = m_drive.turn_rate > 0.0 ? Constants::PI / m_drive.turn_rate : 0.0;
-    double dt_g = std::clamp(0.02 * tgo, 2.0, 21600.0);
-    dt_g = std::min(dt_g, std::max(2.0, 0.05 * tau));
+    double dt_g = std::clamp(0.02 * tgo, 2.0 / speed_scale, 21600.0 / speed_scale);
+    dt_g = std::min(dt_g, std::max(2.0 / speed_scale, 0.05 * tau));
     switch (m_tph) {
         case Torch::Accel:
-        case Torch::Brake: dt_g = std::min(dt_g, std::max(2.0, m_t1 / 6.0)); break;
-        case Torch::Coast: dt_g = std::min(dt_g, std::max(2.0, 0.5 * (tgo - m_t2 - flip - 120.0))); break;
-        case Torch::Flip:  dt_g = std::min(dt_g, std::max(1.0, tgo - m_t2)); break;
-        case Torch::Decel: dt_g = std::min(dt_g, std::max(1.0, tgo / 40.0)); break;
+        case Torch::Brake: dt_g = std::min(dt_g, std::max(2.0 / speed_scale, m_t1 / 6.0)); break;
+        case Torch::Coast: dt_g = std::min(dt_g, std::max(2.0 / speed_scale, 0.5 * (tgo - m_t2 - flip - 120.0))); break;
+        case Torch::Flip:  dt_g = std::min(dt_g, std::max(1.0 / speed_scale, tgo - m_t2)); break;
+        case Torch::Decel: dt_g = std::min(dt_g, std::max(1.0 / speed_scale, tgo / 40.0)); break;
     }
     m_next_guid = t + dt_g;
 }
@@ -793,8 +796,16 @@ ThrustCmd RouteExecutor::torch(double t, const Vec3& pos, const Vec3& vel) {
     }
     if (m_tph != Torch::Decel) {
         if (m_t1 > 0.5) {
-            Vec3 closing = vel - eph.state(arr.body, t).velocity;
-            m_tph = (m_A.dot(closing) >= 0.0) ? Torch::Accel : Torch::Brake;
+            // Decide Accel vs Brake once, then latch.  The closing velocity
+            // changes as the ship orbits, so re-evaluating every solve causes
+            // Accel↔Brake oscillation.  Only decide on the very first entry
+            // (m_tph is still Accel from engage()) or after a coast/flip.
+            if (m_tph != Torch::Accel && m_tph != Torch::Brake) {
+                Vec3 closing = vel - eph.state(arr.body, t).velocity;
+                m_tph = (m_A.dot(closing) >= 0.0) ? Torch::Accel : Torch::Brake;
+            }
+            // Once latched into Accel/Brake, stay until the burn completes
+            // (tgo drops below m_t1) and we enter coast/flip.
             return { m_A.normalized(), 1.0, m_A.length() };
         }
         if (tgo > m_t2 + flip + 120.0) { m_tph = Torch::Coast; return {}; }

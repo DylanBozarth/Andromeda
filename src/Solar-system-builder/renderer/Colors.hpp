@@ -13,7 +13,7 @@ struct BodyVisual {
 // are tiny dots, exactly as they appear in space.  Zoom into a planetary zone
 // to see them as resolved discs.
 inline constexpr std::array<BodyVisual, 9> BODY_VISUALS = {{
-    {"Sun",     {1.00f, 0.95f, 0.70f}, 0.004650f},    // 695700 km
+    {"Sun",     {1.00f, 0.95f, 0.70f}, 0.009300f},    // 695700 km, 2× for visual presence at close range
     {"Mercury", {0.60f, 0.55f, 0.50f}, 1.631e-5f},    //   2440 km
     {"Venus",   {0.95f, 0.85f, 0.60f}, 4.046e-5f},    //   6052 km
     {"Earth",   {0.25f, 0.50f, 0.90f}, 4.263e-5f},    //   6378 km

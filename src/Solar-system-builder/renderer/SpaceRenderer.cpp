@@ -191,6 +191,12 @@ void SpaceRenderer::processInput(GLFWwindow* win, const Spacecraft& /*ship*/) {
     bool just_pressed = orbit && !m_rightDown;
     if (just_pressed) m_lastMouse = mouse;
 
+    // Standard camera: decouple on drag start so the camera stays in place
+    // while the user rotates, giving a free-look vantage point.
+    if (m_view == ViewMode::Standard && just_pressed && !ImGui::GetIO().WantCaptureMouse) {
+        m_standard_cam.decouple();
+    }
+
     if (orbit && !just_pressed && !ImGui::GetIO().WantCaptureMouse) {
         glm::dvec2 delta = mouse - m_lastMouse;
         if (m_view == ViewMode::Standard)
@@ -200,6 +206,14 @@ void SpaceRenderer::processInput(GLFWwindow* win, const Spacecraft& /*ship*/) {
         else
             m_nav_cam.handleMouse((float)delta.x, (float)delta.y);
     }
+
+    // On drag release, update the decouple timer so the camera stays free
+    // for DECOUPLE_DECAY_S seconds before snapping back to the ship.
+    bool just_released = !orbit && m_rightDown;
+    if (m_view == ViewMode::Standard && just_released) {
+        m_standard_cam.setLastInteract(glfwGetTime());
+    }
+
     m_lastMouse = mouse;
     m_rightDown = orbit;
 
@@ -332,6 +346,8 @@ void SpaceRenderer::render(double sim_t,
                            const LightCone& observer,
                            GLFWwindow* /*win*/)
 {
+    double now = glfwGetTime();  // real-time clock for camera decouple timer
+
     // Standard view: use the ship's solar-frame position as the double-precision
     // rendering origin.  All body offsets are subtracted in double before the
     // float cast, so the ~100 km float precision loss at 1 AU is eliminated.
@@ -345,12 +361,13 @@ void SpaceRenderer::render(double sim_t,
     if (m_view == ViewMode::Tactical) {
         // Tactical view is drawn entirely as a to-scale overlay (dots and
         // symbols), so there's no 3D scene pass.
+        m_standard_cam.resetDecouple();
         glClearColor(0.01f, 0.02f, 0.05f, 1.f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
-        renderImGui(sim_t, sys, ship, observer);
+        renderImGui(sim_t, sys, ship, observer, now);
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         return;
@@ -367,10 +384,12 @@ void SpaceRenderer::render(double sim_t,
     glm::vec3 cam;
     if (m_view == ViewMode::Standard) {
         m_standard_cam.near_plane = std::max(1.0e-13f, m_standard_cam.distance * 0.001f);
-        view = m_standard_cam.viewMatrix();
+        view = m_standard_cam.viewMatrix(now);
         proj = m_standard_cam.projMatrix(aspect);
-        cam  = m_standard_cam.position();
+        cam  = m_standard_cam.position(now);
     } else {
+        // When switching away from Standard, reset any decoupled state.
+        m_standard_cam.resetDecouple();
         m_nav_cam.near_plane = std::max(1.0e-13f, m_nav_cam.distance * 0.001f);
         view = m_nav_cam.viewMatrix();
         proj = m_nav_cam.projMatrix(aspect);
@@ -391,7 +410,7 @@ void SpaceRenderer::render(double sim_t,
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
-    renderImGui(sim_t, sys, ship, observer);
+    renderImGui(sim_t, sys, ship, observer, now);
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 }
@@ -401,7 +420,8 @@ void SpaceRenderer::render(double sim_t,
 void SpaceRenderer::renderImGui(double sim_t,
                                 const SolarSystem& sys,
                                 const Spacecraft& ship,
-                                const LightCone& observer)
+                                const LightCone& observer,
+                                double now)
 {
     renderImGuiClock(sim_t);
     renderImGuiShipStatus(sim_t, sys, ship, observer);
@@ -411,7 +431,7 @@ void SpaceRenderer::renderImGui(double sim_t,
     renderImGuiViewSwitcher(sim_t, sys, ship);
 
     if (m_view == ViewMode::Standard)
-        renderImGuiStandard(sim_t, sys, ship, observer);
+        renderImGuiStandard(sim_t, sys, ship, observer, now);
     else if (m_view == ViewMode::Navigation)
         renderImGuiNavigation(sim_t, sys, ship, observer);
     else if (m_view == ViewMode::Tactical)

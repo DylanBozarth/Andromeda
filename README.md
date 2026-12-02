@@ -6,7 +6,7 @@ Possible names: SolarSail
 
 ## What This Is
 
-Andromeda is a browser-based space 4X strategy game where you take command of a single ship and make your way through a solar system filled with competing factions. Mine resources, trade, fight, or potentially build your own faction alongside other players.
+Andromeda is a desktop space 4X strategy game where you take command of a single ship and make your way through a solar system filled with competing factions. Mine resources, trade, fight, or potentially build your own faction alongside other players.
 
 The initial goal is a single-player proof of concept. Eventually, the game will expand into a persistent multiplayer universe where actions take time to reflect the vast distances of space and light travel time.
 
@@ -24,45 +24,24 @@ The focus is on long-term strategic decision-making, not busywork or playing ten
 
 > **Note:** This project has changed scope several times. Some code and documentation may be outdated. Use GitLens to check the history and dates of relevant code before relying on it.
 
-## How to Run
+## How to Build & Run
 
-### 1. Install Dependencies
+### 1. Build
 
-After cloning the repository, run:
+From the project root, configure and build with CMake:
 
 ```bash
-npm install
+mkdir -p build && cd build
+cmake ..
+make -j
 ```
 
-### 2. Start the Game
+### 2. Run
 
-Once installation is complete, run:
-
-```bash
-npm start
-```
-
-### 3. Test Account
-
-Use the following credentials to log in:
-
-- **Email:** `test@test.com`
-- **Password:** `123456`
-
-*Note: These are development credentials. Do not use them for production or expose them in a publicly deployed environment.*
-
-### 4. Desktop Mode
-
-To launch the game in desktop mode, first start the application:
+Launch the game from the build directory:
 
 ```bash
-npm start
-```
-
-Then, in a separate terminal, run:
-
-```bash
-npx electron .
+./andromeda
 ```
 
 ## Contributing
@@ -77,4 +56,4 @@ Good luck, and have fun!
 
 ## License
 
-This project is licensed under the MIT License. See the [`LICENSE`](LICENSE) file for details.
+This project is licensed under the MIT License. See the [`license.md`](license.md) file for details.

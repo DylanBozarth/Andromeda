@@ -63,8 +63,8 @@ int main() {
     SimClock clock(T_JAN2025);
 
     // Starts in a high circular Earth orbit (100,000 km from Earth's centre,
-    // ~3.6 sim days ≈ 3.6 real minutes per lap) so Earth drifts slowly around
-    // the ship-centred camera instead of whipping past as from low orbit.
+    // ~36 real minutes per lap at 144× sim speed) so Earth drifts around
+    // the ship-centred camera at a watchable pace instead of whipping past.
     constexpr double START_ORBIT_R = 1.0e8;   // m
     StateVector earth_sv = system.getState("Earth", T_JAN2025);
     Vec3 ship_pos = earth_sv.position + Vec3{ START_ORBIT_R, 0.0, 0.0 };
@@ -73,11 +73,11 @@ int main() {
     Spacecraft ship("Unsinkable-2", ship_pos, ship_vel,
                     /*dry_mass*/  8000.0,
                     /*propellant*/42000.0);
-    // Very-soft-SF torch, sized so trips stay short with the slow clock:
+    // Very-soft-SF torch, sized so trips stay reasonable at 144× sim speed:
     // 25,000 km/s exhaust (Isp ≈ 2.55 million s), 3 MN (≈ 6 g fully fuelled,
     // much more nearly dry), 2°/s attitude slew (a flip takes ~90 s).
     // Total Δv ≈ 46,000 km/s (≈ 15% c).  Burn-flip-burn at full thrust:
-    // Mars ≈ 1.5 real min, Jupiter ≈ 2.5, Neptune ≈ 6.5; peak speeds stay
+    // Mars ≈ 15 real min, Jupiter ≈ 25, Neptune ≈ 35; peak speeds stay
     // under ~10% of c, where Newtonian physics is still a fair approximation.
     ship.setIsp(2.5e7 / 9.80665);
     ship.setMaxThrust(3.0e6);

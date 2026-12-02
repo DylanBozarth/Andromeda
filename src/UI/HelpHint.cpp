@@ -9,6 +9,6 @@ void SpaceRenderer::renderImGuiHelp()
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
         ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMouseInputs);
-    ImGui::Text("Left-drag: orbit   Scroll: zoom   (camera locked to ship)");
+    ImGui::Text("Left-drag: free-look   Scroll: zoom   (camera follows ship, stays free while rotating)");
     ImGui::End();
 }
