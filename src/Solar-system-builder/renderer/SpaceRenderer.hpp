@@ -14,6 +14,7 @@
 #include "ships/ShipContact.hpp"
 #include "math/route/RoutePlanner.hpp"
 #include "math/route/RouteExecutor.hpp"
+#include "npcs/NpcManager.hpp"
 #include <glm/glm.hpp>
 #include <vector>
 #include <string>
@@ -76,6 +77,9 @@ public:
 
     // Other ships the player can see (tactical view, light-lagged).
     void      setContacts(const std::vector<ShipContact>* c) { m_contacts = c; }
+
+    // NPC economy manager (for the economy status panel)
+    void      setNpcManager(const NpcManager* nm) { m_npcManager = nm; }
 
 
 private:
@@ -147,6 +151,9 @@ private:
     bool                 m_has_pending_route = false;
     bool                 m_abort_route       = false;
     const RouteExecutor* m_autopilot = nullptr;
+
+    // NPC economy
+    const NpcManager* m_npcManager = nullptr;
 
     // Open the route menu for a destination and start planning.
     void openRoutePlanner(const std::string& target, OrbitType ot,
@@ -283,6 +290,7 @@ private:
                                   const Spacecraft& ship);
     void renderImGuiRouteMenu(double sim_t, const SolarSystem& sys,
                               const Spacecraft& ship);
+    void renderImGuiEconomy(double sim_t);
     // Route polylines over the navigation view (overview + planet system view).
     void renderRouteOverlay(double sim_t, const SolarSystem& sys, const glm::mat4& vp);
 
