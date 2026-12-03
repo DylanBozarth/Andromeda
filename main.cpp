@@ -9,6 +9,7 @@
 #include "math/route/Ephemeris.hpp"
 #include "math/route/RoutePlanner.hpp"
 #include "ships/ShipContact.hpp"
+#include "npcs/NpcManager.hpp"
 #include <cmath>
 #include "Solar-system-builder/renderer/SpaceRenderer.hpp"
 #include "imgui_impl_glfw.h"
@@ -116,7 +117,16 @@ int main() {
     const size_t HERON = contacts.size() - 1;
     RoutePlannerJob heron_job;
     bool heron_planned = false;
-    renderer.setContacts(&contacts);
+    // ── NPC Economy ───────────────────────────────────────────────────────────
+    NpcManager npcManager;
+    npcManager.init(system, T_JAN2025);
+
+    // Combined contacts: hardcoded NPCs + NPC economy supply ships
+    std::vector<ShipContact> combinedContacts;
+    combinedContacts.reserve(contacts.size() + 6);
+
+    renderer.setContacts(&combinedContacts);
+    renderer.setNpcManager(&npcManager);
 
     // Update framebuffer size on resize (renderer needs to track it)
     glfwSetWindowUserPointer(win, &renderer);
@@ -167,6 +177,7 @@ int main() {
             if (reached < now_sim_t - 1.0) clock.setSimTime(reached);
             now_sim_t = reached;
         }
+        double frame_dt = now_sim_t - last_sim_t;  // sim seconds this frame
         last_sim_t = now_sim_t;
 
         // Heron: once its plan is ready, its history follows the simulated
@@ -256,6 +267,23 @@ int main() {
                     double arrive_offset = (tr.target_name == "Sun") ? 1.0e10 : 1.0e8;
                     ship.teleport(sv.position + Vec3{arrive_offset, 0.0, 0.0}, sv.velocity);
                 }
+            }
+        }
+
+        // ── NPC Economy tick ────────────────────────────────────────────────────
+        {
+            if (frame_dt > 0.0) {
+                npcManager.tick(frame_dt, now_sim_t, system);
+            }
+
+            // Merge hardcoded contacts + NPC supply ships into combined vector
+            combinedContacts.clear();
+            for (const auto& c : contacts) {
+                combinedContacts.push_back(c);
+            }
+            // Add NPC supply ships (they inherit from ShipContact)
+            for (const auto& ship : npcManager.supplyShips()) {
+                combinedContacts.push_back(*ship);
             }
         }
 

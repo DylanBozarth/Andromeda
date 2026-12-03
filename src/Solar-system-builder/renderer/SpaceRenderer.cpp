@@ -429,6 +429,7 @@ void SpaceRenderer::renderImGui(double sim_t,
     renderImGuiFlashTester(sim_t, sys, ship);
     renderImGuiRouteMenu(sim_t, sys, ship);
     renderImGuiViewSwitcher(sim_t, sys, ship);
+    renderImGuiEconomy(sim_t);
 
     if (m_view == ViewMode::Standard)
         renderImGuiStandard(sim_t, sys, ship, observer, now);

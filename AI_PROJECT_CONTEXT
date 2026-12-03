@@ -149,10 +149,11 @@ Orbital mechanics polish + temperature and radiation systems.
 - Can zoom inside planets
 
 ### Long-Term Goals (in rough priority order)
-1. **NPC AI** — the `npcs/` folder is empty; AI behavior is the next major content gap. We need to have bases on different planets that interact with each other. Consume and generate supplies, and operate autonomous of the player. 
+1. **NPC AI** — the `npcs/` folder is empty; AI behavior is the next major content gap. We need to have bases on different planets that interact with each other. Consume and generate supplies, and operate autonomous of the player. Neutral Supply ships should also be running from planet to planet. 
 2. **Environmental hazards** — temperature extremes, radiation belts, asteroid fields. There should be hazards to flying around through space
 3. **Resource economy** — mining, trading, scarcity. The world should be persistent and the economy should feel realistic. 
 4. Combat should include light-lag, involve guessing where the enemy ship is, and be similar to submarine warfare. 
+5. There should be a new view, called "ship view" that allows the user to see the many components of their ship. These components all need to have power consumption, temperature, damage, etc. In a way that a ship's engines can be taken offline through combat, or a life support system requires more power when orbiting the sun. Put all the logic for this in the /ship-view folder. 
 
 ---
 
